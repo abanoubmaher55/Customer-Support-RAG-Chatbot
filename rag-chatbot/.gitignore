@@ -1,0 +1,27 @@
+# Secrets — commit the *.env.local.example templates only
+.env.local
+**/.env.local
+
+# Node
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local Chroma data
+chroma_data/
+**/chroma_data/
+
+# OS
+.DS_Store
+Thumbs.db

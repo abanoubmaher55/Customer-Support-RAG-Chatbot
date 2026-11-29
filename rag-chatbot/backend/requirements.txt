@@ -1,0 +1,11 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+langchain==0.3.13
+langchain-openai==0.3.6
+langchain-chroma==0.1.4
+chromadb==0.5.23
+openai==1.59.7
+python-dotenv==1.0.1
+# pypdf==3.0.1 is not published on PyPI. 5.1.0 is a real release from the same period.
+pypdf==5.1.0
