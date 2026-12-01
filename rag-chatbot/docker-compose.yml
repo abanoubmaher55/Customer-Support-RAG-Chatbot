@@ -14,8 +14,6 @@ services:
     environment:
       CHROMA_PERSIST_DIR: /data/chroma
       CORS_ORIGINS: http://localhost:3000
-      OPENAI_EMBEDDING_MODEL: text-embedding-3-small
-      OPENAI_CHAT_MODEL: gpt-4o
     volumes:
       - ./backend:/app
       - chroma_data:/data/chroma
