@@ -1,0 +1,72 @@
+import { API_URL } from "./config";
+import type {
+  AnalyticsResponse,
+  ChatRequest,
+  ChatResponse,
+  IndexResponse,
+  IndexStatusResponse,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    throw new ApiError("Can't reach the server. Check that the backend is running.", null);
+  }
+
+  if (!response.ok) {
+    throw new ApiError(await readErrorDetail(response), response.status);
+  }
+  return (await response.json()) as T;
+}
+
+async function readErrorDetail(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+  } catch {
+    // Non-JSON error body: fall through to the status text.
+  }
+  return `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""}).`;
+}
+
+export function sendChat(body: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
+  return request<ChatResponse>("/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export function indexDocuments(files: File[]): Promise<IndexResponse> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+  return request<IndexResponse>("/index", { method: "POST", body: form });
+}
+
+export function getIndexStatus(signal?: AbortSignal): Promise<IndexStatusResponse> {
+  return request<IndexStatusResponse>("/index/status", { signal });
+}
+
+export function getAnalytics(days: number, signal?: AbortSignal): Promise<AnalyticsResponse> {
+  return request<AnalyticsResponse>(`/admin/analytics?days=${days}`, { signal });
+}
