@@ -20,6 +20,12 @@ class Settings:
     gemini_embedding_model: str = os.getenv(
         "GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"
     )
+    file_allowed_extensions: list[str] = [
+        ext.strip()
+        for ext in os.getenv("FILE_ALLOWED_EXTENSIONS", ".pdf,.docx,.txt").split(",")
+        if ext.strip()
+    ]
+    max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
     gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
     chroma_persist_dir: str = _resolve_chroma_dir()
     cors_origins: list[str] = [
