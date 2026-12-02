@@ -16,11 +16,11 @@ def _resolve_chroma_dir() -> str:
 
 
 class Settings:
-    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    openai_embedding_model: str = os.getenv(
-        "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_embedding_model: str = os.getenv(
+        "GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"
     )
-    openai_chat_model: str = os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini")
+    gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
     chroma_persist_dir: str = _resolve_chroma_dir()
     cors_origins: list[str] = [
         origin.strip()
