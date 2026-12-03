@@ -26,12 +26,12 @@ def get_index_service() -> IndexService:
     "/upload",
     response_model=IndexResponse,
     status_code=status.HTTP_200_OK,
-    summary="Upload and index PDF or TXT documents",
+    summary="Upload and index PDF, TXT, or MD documents",
 )
 async def upload_documents(
     files: list[UploadFile] = File(
         ...,
-        description="One or more PDF or TXT files to index into the knowledge base.",
+        description="One or more PDF, TXT, or MD files to index into the knowledge base.",
     ),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexResponse:

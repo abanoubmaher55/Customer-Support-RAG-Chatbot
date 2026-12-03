@@ -21,8 +21,8 @@ class Settings:
         "GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"
     )
     file_allowed_extensions: list[str] = [
-        ext.strip()
-        for ext in os.getenv("FILE_ALLOWED_EXTENSIONS", ".pdf,.docx,.txt").split(",")
+        ext.strip().lower()
+        for ext in os.getenv("FILE_ALLOWED_EXTENSIONS", ".pdf,.txt,.md").split(",")
         if ext.strip()
     ]
     max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))

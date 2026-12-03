@@ -20,7 +20,6 @@ from app.services.vectorstore import (
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md"}
 BATCH_SIZE = 100
 
 
@@ -76,12 +75,13 @@ class IndexService:
             )
 
         ext = Path(filename).suffix.lower()
-        if ext not in SUPPORTED_EXTENSIONS:
+        allowed_extensions = set(settings.file_allowed_extensions)
+        if ext not in allowed_extensions:
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Unsupported file type '{ext}' for '{filename}'. "
-                    f"Supported: {', '.join(sorted(SUPPORTED_EXTENSIONS))}"
+                    f"Supported: {', '.join(sorted(allowed_extensions))}"
                 ),
             )
 
