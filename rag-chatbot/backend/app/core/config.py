@@ -7,30 +7,23 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_BACKEND_ROOT / ".env.local")
 
 
-def _resolve_chroma_dir() -> str:
-    raw = os.getenv("CHROMA_PERSIST_DIR", "./chroma_data")
-    path = Path(raw)
-    if not path.is_absolute():
-        path = (_BACKEND_ROOT / path).resolve()
-    return str(path)
-
-
 class Settings:
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    openai_embedding_model: str = os.getenv(
+        "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
+    )
+    openai_chat_model: str = os.getenv("OPENAI_CHAT_MODEL", "gpt-4o")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_embedding_model: str = os.getenv(
-        "GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"
+        "GEMINI_EMBEDDING_MODEL", "models/text-embedding-004"
     )
-    file_allowed_extensions: list[str] = [
-        ext.strip().lower()
-        for ext in os.getenv("FILE_ALLOWED_EXTENSIONS", ".pdf,.txt,.md").split(",")
-        if ext.strip()
-    ]
-    max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
-    gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
-    chroma_persist_dir: str = _resolve_chroma_dir()
+    chroma_persist_dir: str = os.getenv("CHROMA_PERSIST_DIR", "./chroma_data")
+    chroma_collection: str = os.getenv("CHROMA_COLLECTION", "documents")
+    index_chunk_size: int = int(os.getenv("INDEX_CHUNK_SIZE", "500"))
+    index_chunk_overlap: int = int(os.getenv("INDEX_CHUNK_OVERLAP", "50"))
     cors_origins: list[str] = [
         origin.strip()
-        for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
         if origin.strip()
     ]
 

@@ -1,260 +1,184 @@
-import hashlib
 import io
 import logging
-import os
+import math
+import time
 import uuid
-from pathlib import Path
+from typing import List, Tuple
 
-from fastapi import HTTPException
+import openai
+from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from pypdf import PdfReader
+from PyPDF2 import PdfReader
 
 from app.core.config import settings
-from app.services.vectorstore import (
-    METADATA_FILE_HASH_KEY,
-    METADATA_FILENAME_KEY,
-    METADATA_PAGE_KEY,
-    get_vectorstore,
-)
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 100
+
+class InvalidUploadError(ValueError):
+    """Raised when the uploaded file is empty or not a valid PDF (HTTP 400)."""
+
+
+class EmptyDocumentError(ValueError):
+    """Raised when a PDF contains no extractable text (HTTP 400)."""
+
+
+class EmbeddingFailedError(Exception):
+    """Raised when the external Gemini embedding call fails (HTTP 502)."""
+
+
+class StorageError(Exception):
+    """Raised when persisting to the vector store fails (HTTP 500)."""
 
 
 class IndexService:
-    """Document indexing service."""
+    """Document indexing pipeline: upload -> chunk -> embed -> store."""
 
-    def __init__(
-        self,
-        chunk_size: int | None = None,
-        chunk_overlap: int | None = None,
-    ) -> None:
-        resolved_chunk_size = (
-            chunk_size
-            if chunk_size is not None
-            else int(
-                getattr(
-                    settings,
-                    "index_chunk_size",
-                    os.getenv("INDEX_CHUNK_SIZE", "500"),
-                )
-            )
-        )
-        resolved_chunk_overlap = (
-            chunk_overlap
-            if chunk_overlap is not None
-            else int(
-                getattr(
-                    settings,
-                    "index_chunk_overlap",
-                    os.getenv("INDEX_CHUNK_OVERLAP", "50"),
-                )
-            )
-        )
+    def index_pdf(self, file_bytes: bytes, filename: str) -> int:
+        """Run the full indexing pipeline and return the number of stored chunks."""
+        logger.info("Step 1/4: Uploading...")
+        self._validate_upload(file_bytes, filename)
 
-        self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=resolved_chunk_size,
-            chunk_overlap=resolved_chunk_overlap,
-            separators=["\n\n", "\n", ". ", " ", ""],
-        )
+        logger.info("Step 2/4: Chunking...")
+        documents = self._chunk(file_bytes, filename)
+
+        logger.info("Step 3/4: Embedding...")
+        embeddings = self._build_embeddings()
+
+        logger.info("Step 4/4: Storing...")
+        return self._store(documents, embeddings)
 
     @staticmethod
-    def _compute_hash(content: bytes) -> str:
-        return hashlib.sha256(content).hexdigest()
+    def _validate_upload(file_bytes: bytes, filename: str) -> None:
+        if not file_bytes:
+            raise InvalidUploadError("Uploaded file is empty.")
+        has_pdf_magic = file_bytes[:4] == b"%PDF"
+        has_pdf_ext = filename.lower().endswith(".pdf")
+        if not (has_pdf_magic and has_pdf_ext):
+            raise InvalidUploadError("Uploaded file is not a valid PDF.")
 
-    @staticmethod
-    def _load_documents(
-        filename: str, raw_bytes: bytes, file_hash: str
-    ) -> list[Document]:
-        if not raw_bytes:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Uploaded file '{filename}' is empty.",
-            )
-
-        ext = Path(filename).suffix.lower()
-        allowed_extensions = set(settings.file_allowed_extensions)
-        if ext not in allowed_extensions:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Unsupported file type '{ext}' for '{filename}'. "
-                    f"Supported: {', '.join(sorted(allowed_extensions))}"
-                ),
-            )
-
-        if ext == ".pdf":
-            try:
-                reader = PdfReader(io.BytesIO(raw_bytes))
-                docs = [
-                    Document(
-                        page_content=text,
-                        metadata={
-                            METADATA_FILENAME_KEY: filename,
-                            METADATA_PAGE_KEY: page_num,
-                            METADATA_FILE_HASH_KEY: file_hash,
-                        },
-                    )
-                    for page_num, page in enumerate(reader.pages, start=1)
-                    if (text := (page.extract_text() or "").strip())
-                ]
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Failed to read PDF '{filename}': {exc}",
-                ) from exc
-        else:
-            try:
-                text = raw_bytes.decode("utf-8-sig").strip()
-            except UnicodeDecodeError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"File '{filename}' must be valid UTF-8 encoded text.",
-                ) from exc
-
-            docs = (
-                [
-                    Document(
-                        page_content=text,
-                        metadata={
-                            METADATA_FILENAME_KEY: filename,
-                            METADATA_FILE_HASH_KEY: file_hash,
-                        },
-                    )
-                ]
-                if text
-                else []
-            )
-
-        if not docs:
-            raise HTTPException(
-                status_code=400,
-                detail=f"No extractable text found in '{filename}'.",
-            )
-
-        return docs
-
-    @staticmethod
-    def _rollback_chunks(vectorstore, chunk_ids: list[str], filename: str) -> None:
-        if not chunk_ids:
-            return
+    def _chunk(self, file_bytes: bytes, filename: str) -> List[Document]:
         try:
-            vectorstore.delete(ids=chunk_ids)
-            logger.warning(
-                "Rolled back %d partial chunks for '%s'.",
-                len(chunk_ids),
-                filename,
-            )
-        except Exception:
-            logger.exception(
-                "Rollback failed for '%s' (%d orphaned chunks).",
-                filename,
-                len(chunk_ids),
-            )
+            reader = PdfReader(io.BytesIO(file_bytes))
+        except Exception as exc:  # noqa: BLE001 - any parse failure means invalid PDF
+            raise InvalidUploadError(f"Could not read PDF: {exc}") from exc
 
-    def index_files(self, files: list[tuple[str, bytes]]) -> tuple[int, list[str]]:
-        """Parse, chunk, embed, and store uploaded files.
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=settings.index_chunk_size,
+            chunk_overlap=settings.index_chunk_overlap,
+        )
 
-        Args:
-            files: List of (filename, raw_bytes) pairs.
-
-        Returns:
-            A tuple of (indexed_count, indexed_filenames).
-        """
-        if not files:
-            raise HTTPException(status_code=400, detail="No files provided.")
-
-        vectorstore = get_vectorstore()
-        indexed_count = 0
-        indexed_filenames: list[str] = []
-
-        for filename, raw_bytes in files:
-            if not raw_bytes:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Uploaded file '{filename}' is empty.",
-                )
-
-            file_hash = self._compute_hash(raw_bytes)
-            existing = vectorstore.get(
-                where={METADATA_FILENAME_KEY: filename},
-                include=["metadatas"],
-            )
-            old_ids = existing.get("ids") or []
-            old_metadatas = existing.get("metadatas") or []
-
-            if old_ids and all(
-                meta and meta.get(METADATA_FILE_HASH_KEY) == file_hash
-                for meta in old_metadatas
-            ):
-                logger.info("Skipping '%s': content hash unchanged.", filename)
-                continue
-
-            logger.info("Step 1/3: Loading '%s'...", filename)
-            docs = self._load_documents(filename, raw_bytes, file_hash)
-
-            logger.info("Step 2/3: Chunking '%s'...", filename)
-            chunks = self.splitter.split_documents(docs)
-            if not chunks:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Document '{filename}' produced zero text chunks.",
-                )
-
-            logger.info(
-                "Step 3/3: Embedding and storing %d chunks for '%s'...",
-                len(chunks),
-                filename,
-            )
-            inserted_ids: list[str] = []
+        documents: List[Document] = []
+        for page_number, page in enumerate(reader.pages, start=1):
             try:
-                for start in range(0, len(chunks), BATCH_SIZE):
-                    batch = chunks[start : start + BATCH_SIZE]
-                    batch_ids = [str(uuid.uuid4()) for _ in batch]
-                    vectorstore.add_documents(documents=batch, ids=batch_ids)
-                    inserted_ids.extend(batch_ids)
-
-                if old_ids:
-                    vectorstore.delete(ids=old_ids)
-                    logger.info(
-                        "Replaced %d outdated chunks for '%s'.",
-                        len(old_ids),
-                        filename,
+                text = (page.extract_text() or "").strip()
+            except Exception:  # noqa: BLE001 - skip unreadable pages gracefully
+                text = ""
+            if not text:
+                continue
+            for chunk in splitter.split_text(text):
+                documents.append(
+                    Document(
+                        page_content=chunk,
+                        metadata={"source": filename, "page": page_number},
                     )
-            except Exception:
-                self._rollback_chunks(vectorstore, inserted_ids, filename)
-                logger.exception("Indexing failed for '%s'.", filename)
-                raise
-                
-            indexed_count += 1
-            indexed_filenames.append(filename)
+                )
 
-        return indexed_count, indexed_filenames
+        if not documents:
+            raise EmptyDocumentError("No extractable text found in the PDF.")
+        logger.info("Extracted %d chunks from %d page(s).", len(documents), len(reader.pages))
+        return documents
 
-    def get_collection_stats(self) -> dict[str, int]:
-        """Return {'total_documents': int, 'total_chunks': int} for the shared collection."""
-        data = get_vectorstore().get(include=["metadatas"])
-        ids = data.get("ids") or []
-        metadatas = data.get("metadatas") or []
+    @staticmethod
+    def _build_embeddings() -> GoogleGenerativeAIEmbeddings:
+        if not settings.gemini_api_key:
+            raise EmbeddingFailedError("GEMINI_API_KEY is not configured.")
+        try:
+            return GoogleGenerativeAIEmbeddings(
+                model=settings.gemini_embedding_model,
+                google_api_key=settings.gemini_api_key,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise EmbeddingFailedError(f"Failed to initialize embeddings: {exc}") from exc
 
-        unique_docs = {
-            meta.get(METADATA_FILENAME_KEY)
-            for meta in metadatas
-            if meta and meta.get(METADATA_FILENAME_KEY)
-        }
+    @staticmethod
+    def _deterministic_id(doc: Document, index: int) -> str:
+        raw = f"{doc.metadata.get('source')}:{doc.metadata.get('page')}:{index}:{doc.page_content}"
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, raw))
 
-        return {
-            "total_documents": len(unique_docs),
-            "total_chunks": len(ids),
-        }
+    def _store(self, documents: List[Document], embeddings: GoogleGenerativeAIEmbeddings) -> int:
+        try:
+            vectorstore = Chroma(
+                collection_name=settings.chroma_collection,
+                embedding_function=embeddings,
+                persist_directory=settings.chroma_persist_dir,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise StorageError(f"Failed to initialize Chroma: {exc}") from exc
 
-    def clear_index(self) -> int:
-        """Delete all indexed chunks and return the number of deleted chunks."""
-        vectorstore = get_vectorstore()
-        ids = vectorstore.get(include=[]).get("ids") or []
-        if ids:
-            vectorstore.delete(ids=ids)
-            logger.info("Cleared %d chunks from index.", len(ids))
-        return len(ids)
+        MAX_REQUESTS = 80
+        MAX_TOKENS = 24000
+
+        all_ids = [self._deterministic_id(doc, i) for i, doc in enumerate(documents)]
+
+        # Dynamic batching: group chunks into batches capped at MAX_REQUESTS and MAX_TOKENS
+        batches: List[List[Tuple[Document, str]]] = []
+        current_batch: List[Tuple[Document, str]] = []
+        current_tokens = 0
+
+        for doc, doc_id in zip(documents, all_ids):
+            doc_tokens = math.ceil(len(doc.page_content) / 1.5)
+            if current_batch and (len(current_batch) >= MAX_REQUESTS or current_tokens + doc_tokens > MAX_TOKENS):
+                batches.append(current_batch)
+                current_batch = [(doc, doc_id)]
+                current_tokens = doc_tokens
+            else:
+                current_batch.append((doc, doc_id))
+                current_tokens += doc_tokens
+
+        if current_batch:
+            batches.append(current_batch)
+
+        total_batches = len(batches)
+        total_stored = 0
+
+        for batch_idx, batch_items in enumerate(batches):
+            window_start = time.time()
+
+            batch_docs = [item[0] for item in batch_items]
+            batch_ids = [item[1] for item in batch_items]
+            batch_texts = [doc.page_content for doc in batch_docs]
+            batch_metadatas = [doc.metadata for doc in batch_docs]
+
+            while True:
+                try:
+                    vectorstore.add_texts(
+                        texts=batch_texts,
+                        metadatas=batch_metadatas,
+                        ids=batch_ids,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    err_str = str(exc).lower()
+                    if "429" in err_str or "quota" in err_str or "rate limit" in err_str or "resource exhausted" in err_str:
+                        logger.warning("Rate limit (429) or quota exceeded. Waiting 62 seconds before retrying batch... Error: %s", exc)
+                        time.sleep(62)
+                        continue
+                    if "google" in err_str or "api" in err_str or "auth" in err_str or "key" in err_str:
+                        raise EmbeddingFailedError(f"Gemini embedding request failed: {exc}") from exc
+                    raise StorageError(f"Failed to store chunks in Chroma: {exc}") from exc
+
+            total_stored += len(batch_docs)
+            logger.info("Processed batch %d/%d (%d chunks).", batch_idx + 1, total_batches, len(batch_docs))
+
+            if batch_idx < total_batches - 1:
+                elapsed = time.time() - window_start
+                if elapsed < 60:
+                    sleep_time = (60 - elapsed) + 1
+                    logger.info("Rate limit throttling: sleeping for %.1f seconds before next batch...", sleep_time)
+                    time.sleep(sleep_time)
+
+        logger.info("Stored %d chunks in collection '%s'.", total_stored, settings.chroma_collection)
+        return total_stored

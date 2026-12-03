@@ -2,9 +2,12 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 langchain==0.3.13
+langchain-openai==0.3.6
+langchain-google-genai>=2.0.0
 langchain-chroma==0.1.4
 chromadb==0.5.23
-google-genai>=3.5.0
+openai==1.59.7
 python-dotenv==1.0.1
-# pypdf==3.0.1 is not published on PyPI. 5.1.0 is a real release from the same period.
-pypdf==5.1.0
+langchain-text-splitters==0.3.3
+# PyPDF2 3.0.1 is the final PyPDF2 release and is published on PyPI.
+PyPDF2==3.0.1
