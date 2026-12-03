@@ -30,7 +30,7 @@ class Settings:
     chroma_persist_dir: str = _resolve_chroma_dir()
     cors_origins: list[str] = [
         origin.strip()
-        for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
         if origin.strip()
     ]
 

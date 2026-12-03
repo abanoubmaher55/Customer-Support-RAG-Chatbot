@@ -60,7 +60,7 @@ export function indexDocuments(files: File[]): Promise<IndexResponse> {
   for (const file of files) {
     form.append("files", file);
   }
-  return request<IndexResponse>("/index", { method: "POST", body: form });
+  return request<IndexResponse>("/index/upload", { method: "POST", body: form });
 }
 
 export function getIndexStatus(signal?: AbortSignal): Promise<IndexStatusResponse> {
