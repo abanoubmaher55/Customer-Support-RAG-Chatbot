@@ -223,15 +223,12 @@ class IndexService:
                         len(old_ids),
                         filename,
                     )
-            except Exception as exc:
+            except Exception:
                 self._rollback_chunks(vectorstore, inserted_ids, filename)
                 logger.exception("Indexing failed for '%s'.", filename)
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to index '{filename}': {exc}",
-                ) from exc
-
-            indexed_count += len(chunks)
+                raise
+                
+            indexed_count += 1
             indexed_filenames.append(filename)
 
         return indexed_count, indexed_filenames
