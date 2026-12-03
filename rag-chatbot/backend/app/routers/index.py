@@ -3,10 +3,12 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 
+from app.core.config import settings
+from app.core.exceptions import AppError
 from app.models.schemas import DeleteIndexResponse, IndexResponse, IndexStatusResponse
 from app.services.index_service import IndexService
-from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/index", tags=["index"])
@@ -64,7 +66,7 @@ async def upload_documents(
                     ),
                 )
 
-            content = await upload.read()
+            content = await upload.read(settings.max_file_size_bytes + 1)
             if not content:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -92,7 +94,9 @@ async def upload_documents(
     )
 
     try:
-        indexed_count, indexed_filenames = index_service.index_files(parsed_files)
+        indexed_count, indexed_filenames = await run_in_threadpool(
+            index_service.index_files, parsed_files
+        )
     except NotImplementedError:
         logger.warning(
             "IndexService.index_files is not implemented yet; returning mock response."
@@ -102,7 +106,7 @@ async def upload_documents(
         for name in indexed_filenames:
             if name not in _mock_indexed_filenames:
                 _mock_indexed_filenames.append(name)
-    except HTTPException:
+    except (HTTPException, AppError):
         raise
     except ValueError as exc:
         logger.warning("Validation error during document indexing: %s", exc)
@@ -142,7 +146,7 @@ async def get_index_status(
     logger.info("GET /index/status received")
 
     try:
-        stats = index_service.get_collection_stats()
+        stats = await run_in_threadpool(index_service.get_collection_stats)
         total_documents = int(stats.get("total_documents", 0))
         total_chunks = int(stats.get("total_chunks", 0))
     except NotImplementedError:
@@ -151,7 +155,7 @@ async def get_index_status(
         )
         total_documents = len(_mock_indexed_filenames)
         total_chunks = total_documents * _MOCK_CHUNKS_PER_DOC
-    except HTTPException:
+    except (HTTPException, AppError):
         raise
     except Exception as exc:
         logger.exception("Unexpected error while retrieving index status.")
@@ -183,14 +187,14 @@ async def clear_index(
     logger.info("DELETE /index received")
 
     try:
-        deleted_chunks = index_service.clear_index()
+        deleted_chunks = await run_in_threadpool(index_service.clear_index)
     except NotImplementedError:
         logger.warning(
             "IndexService.clear_index is not implemented yet; clearing mock state."
         )
         deleted_chunks = len(_mock_indexed_filenames) * _MOCK_CHUNKS_PER_DOC
         _mock_indexed_filenames.clear()
-    except HTTPException:
+    except (HTTPException, AppError):
         raise
     except Exception as exc:
         logger.exception("Unexpected error while clearing index.")

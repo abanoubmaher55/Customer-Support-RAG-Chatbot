@@ -1,16 +1,24 @@
 import hashlib
 import io
 import logging
+import math
 import os
+import re
+import time
 import uuid
 from pathlib import Path
 
-from fastapi import HTTPException
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from app.core.config import settings
+from app.core.exceptions import (
+    EmbeddingFailedError,
+    EmptyDocumentError,
+    InvalidUploadError,
+    StorageError,
+)
 from app.services.vectorstore import (
     METADATA_FILE_HASH_KEY,
     METADATA_FILENAME_KEY,
@@ -20,7 +28,19 @@ from app.services.vectorstore import (
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 100
+BATCH_MAX_CHUNKS = 80
+BATCH_MAX_EST_TOKENS = 24_000
+MAX_EMBED_RETRIES = 3
+RETRY_BASE_DELAY_SECONDS = 2.0
+MAX_RETRY_DELAY_SECONDS = 65.0
+
+_RATE_LIMIT_MARKERS = ("429", "quota", "rate limit", "resource exhausted", "resource_exhausted")
+_DAILY_QUOTA_MARKERS = ("perday", "per_day", "daily")
+_EMBEDDING_ERROR_MARKERS = ("google", "gemini", "api", "auth", "key", "permission", "deadline")
+_RETRY_DELAY_PATTERNS = (
+    re.compile(r"retry in (\d+(?:\.\d+)?)s", re.IGNORECASE),
+    re.compile(r"['\"]retryDelay['\"]\s*:\s*['\"](\d+(?:\.\d+)?)s['\"]", re.IGNORECASE),
+)
 
 
 class IndexService:
@@ -30,6 +50,8 @@ class IndexService:
         self,
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
+        max_embed_retries: int = MAX_EMBED_RETRIES,
+        retry_base_delay: float = RETRY_BASE_DELAY_SECONDS,
     ) -> None:
         resolved_chunk_size = (
             chunk_size
@@ -54,6 +76,8 @@ class IndexService:
             )
         )
 
+        self.max_embed_retries = max(0, max_embed_retries)
+        self.retry_base_delay = max(0.0, retry_base_delay)
         self.splitter = RecursiveCharacterTextSplitter(
             chunk_size=resolved_chunk_size,
             chunk_overlap=resolved_chunk_overlap,
@@ -65,27 +89,59 @@ class IndexService:
         return hashlib.sha256(content).hexdigest()
 
     @staticmethod
+    def _estimate_tokens(text: str) -> int:
+        return math.ceil(len(text) / 1.5)
+
+    @classmethod
+    def _build_batches(
+        cls,
+        chunks: list[Document],
+        max_chunks: int = BATCH_MAX_CHUNKS,
+        max_est_tokens: int = BATCH_MAX_EST_TOKENS,
+    ) -> list[list[Document]]:
+        """Group chunks into token- and count-bounded batches."""
+        batches: list[list[Document]] = []
+        current_batch: list[Document] = []
+        current_tokens = 0
+
+        for chunk in chunks:
+            est_tokens = cls._estimate_tokens(chunk.page_content)
+            if current_batch and (
+                len(current_batch) >= max_chunks
+                or current_tokens + est_tokens > max_est_tokens
+            ):
+                batches.append(current_batch)
+                current_batch = [chunk]
+                current_tokens = est_tokens
+            else:
+                current_batch.append(chunk)
+                current_tokens += est_tokens
+
+        if current_batch:
+            batches.append(current_batch)
+
+        return batches
+
+    @staticmethod
     def _load_documents(
         filename: str, raw_bytes: bytes, file_hash: str
     ) -> list[Document]:
         if not raw_bytes:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Uploaded file '{filename}' is empty.",
-            )
+            raise InvalidUploadError(f"Uploaded file '{filename}' is empty.")
 
         ext = Path(filename).suffix.lower()
         allowed_extensions = set(settings.file_allowed_extensions)
         if ext not in allowed_extensions:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Unsupported file type '{ext}' for '{filename}'. "
-                    f"Supported: {', '.join(sorted(allowed_extensions))}"
-                ),
+            raise InvalidUploadError(
+                f"Unsupported file type '{ext}' for '{filename}'. "
+                f"Supported: {', '.join(sorted(allowed_extensions))}"
             )
 
         if ext == ".pdf":
+            if raw_bytes[:4] != b"%PDF":
+                raise InvalidUploadError(
+                    f"File '{filename}' is not a valid PDF document."
+                )
             try:
                 reader = PdfReader(io.BytesIO(raw_bytes))
                 docs = [
@@ -101,17 +157,15 @@ class IndexService:
                     if (text := (page.extract_text() or "").strip())
                 ]
             except Exception as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Failed to read PDF '{filename}': {exc}",
+                raise InvalidUploadError(
+                    f"Failed to read PDF '{filename}': {exc}"
                 ) from exc
         else:
             try:
                 text = raw_bytes.decode("utf-8-sig").strip()
             except UnicodeDecodeError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"File '{filename}' must be valid UTF-8 encoded text.",
+                raise InvalidUploadError(
+                    f"File '{filename}' must be valid UTF-8 encoded text."
                 ) from exc
 
             docs = (
@@ -129,12 +183,65 @@ class IndexService:
             )
 
         if not docs:
-            raise HTTPException(
-                status_code=400,
-                detail=f"No extractable text found in '{filename}'.",
-            )
+            raise EmptyDocumentError(f"No extractable text found in '{filename}'.")
 
         return docs
+
+    @staticmethod
+    def _parse_retry_delay(error_text: str) -> float | None:
+        """Extract provider-suggested retry delay in seconds from a 429 error message."""
+        for pattern in _RETRY_DELAY_PATTERNS:
+            match = pattern.search(error_text)
+            if match:
+                return float(match.group(1))
+        return None
+
+    def _add_batch_with_retry(
+        self,
+        vectorstore,
+        batch: list[Document],
+        batch_ids: list[str],
+        filename: str,
+    ) -> None:
+        """Embed and store a single batch with bounded retry honoring provider retryDelay."""
+        for attempt in range(self.max_embed_retries + 1):
+            try:
+                vectorstore.add_documents(documents=batch, ids=batch_ids)
+                return
+            except Exception as exc:
+                raw_err = str(exc)
+                err_str = raw_err.lower()
+                is_rate_limit = any(m in err_str for m in _RATE_LIMIT_MARKERS)
+                is_daily_quota = any(m in err_str for m in _DAILY_QUOTA_MARKERS)
+
+                if is_rate_limit and not is_daily_quota and attempt < self.max_embed_retries:
+                    suggested = self._parse_retry_delay(raw_err)
+                    if suggested is not None and self.retry_base_delay > 0:
+                        delay = min(suggested + 1.0, MAX_RETRY_DELAY_SECONDS)
+                    else:
+                        delay = min(
+                            self.retry_base_delay * (2**attempt),
+                            MAX_RETRY_DELAY_SECONDS,
+                        )
+                    logger.warning(
+                        "Rate limit hit while indexing '%s' (attempt %d/%d). "
+                        "Retrying in %.1fs...",
+                        filename,
+                        attempt + 1,
+                        self.max_embed_retries,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+
+                if is_rate_limit or any(m in err_str for m in _EMBEDDING_ERROR_MARKERS):
+                    raise EmbeddingFailedError(
+                        f"Embedding request failed while indexing '{filename}': {exc}"
+                    ) from exc
+
+                raise StorageError(
+                    f"Failed to store chunks for '{filename}' in ChromaDB: {exc}"
+                ) from exc
 
     @staticmethod
     def _rollback_chunks(vectorstore, chunk_ids: list[str], filename: str) -> None:
@@ -164,24 +271,31 @@ class IndexService:
             A tuple of (indexed_count, indexed_filenames).
         """
         if not files:
-            raise HTTPException(status_code=400, detail="No files provided.")
+            raise InvalidUploadError("No files provided.")
 
-        vectorstore = get_vectorstore()
+        try:
+            vectorstore = get_vectorstore()
+        except Exception as exc:
+            raise StorageError(f"Failed to initialize vector store: {exc}") from exc
+
         indexed_count = 0
         indexed_filenames: list[str] = []
 
         for filename, raw_bytes in files:
             if not raw_bytes:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Uploaded file '{filename}' is empty.",
-                )
+                raise InvalidUploadError(f"Uploaded file '{filename}' is empty.")
 
             file_hash = self._compute_hash(raw_bytes)
-            existing = vectorstore.get(
-                where={METADATA_FILENAME_KEY: filename},
-                include=["metadatas"],
-            )
+            try:
+                existing = vectorstore.get(
+                    where={METADATA_FILENAME_KEY: filename},
+                    include=["metadatas"],
+                )
+            except Exception as exc:
+                raise StorageError(
+                    f"Failed to query existing chunks for '{filename}': {exc}"
+                ) from exc
+
             old_ids = existing.get("ids") or []
             old_metadatas = existing.get("metadatas") or []
 
@@ -198,22 +312,22 @@ class IndexService:
             logger.info("Step 2/3: Chunking '%s'...", filename)
             chunks = self.splitter.split_documents(docs)
             if not chunks:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Document '{filename}' produced zero text chunks.",
+                raise EmptyDocumentError(
+                    f"Document '{filename}' produced zero text chunks."
                 )
 
+            batches = self._build_batches(chunks)
             logger.info(
-                "Step 3/3: Embedding and storing %d chunks for '%s'...",
+                "Step 3/3: Embedding and storing %d chunks in %d batch(es) for '%s'...",
                 len(chunks),
+                len(batches),
                 filename,
             )
             inserted_ids: list[str] = []
             try:
-                for start in range(0, len(chunks), BATCH_SIZE):
-                    batch = chunks[start : start + BATCH_SIZE]
+                for batch in batches:
                     batch_ids = [str(uuid.uuid4()) for _ in batch]
-                    vectorstore.add_documents(documents=batch, ids=batch_ids)
+                    self._add_batch_with_retry(vectorstore, batch, batch_ids, filename)
                     inserted_ids.extend(batch_ids)
 
                 if old_ids:
@@ -227,7 +341,7 @@ class IndexService:
                 self._rollback_chunks(vectorstore, inserted_ids, filename)
                 logger.exception("Indexing failed for '%s'.", filename)
                 raise
-                
+
             indexed_count += 1
             indexed_filenames.append(filename)
 
@@ -235,7 +349,11 @@ class IndexService:
 
     def get_collection_stats(self) -> dict[str, int]:
         """Return {'total_documents': int, 'total_chunks': int} for the shared collection."""
-        data = get_vectorstore().get(include=["metadatas"])
+        try:
+            data = get_vectorstore().get(include=["metadatas"])
+        except Exception as exc:
+            raise StorageError(f"Failed to retrieve index statistics: {exc}") from exc
+
         ids = data.get("ids") or []
         metadatas = data.get("metadatas") or []
 
@@ -252,9 +370,12 @@ class IndexService:
 
     def clear_index(self) -> int:
         """Delete all indexed chunks and return the number of deleted chunks."""
-        vectorstore = get_vectorstore()
-        ids = vectorstore.get(include=[]).get("ids") or []
-        if ids:
-            vectorstore.delete(ids=ids)
-            logger.info("Cleared %d chunks from index.", len(ids))
+        try:
+            vectorstore = get_vectorstore()
+            ids = vectorstore.get(include=[]).get("ids") or []
+            if ids:
+                vectorstore.delete(ids=ids)
+                logger.info("Cleared %d chunks from index.", len(ids))
+        except Exception as exc:
+            raise StorageError(f"Failed to clear index: {exc}") from exc
         return len(ids)
