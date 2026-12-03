@@ -3,6 +3,9 @@ import type {
   AnalyticsResponse,
   ChatRequest,
   ChatResponse,
+  DeleteDocumentResponse,
+  DeleteIndexResponse,
+  IndexDocumentsResponse,
   IndexResponse,
   IndexStatusResponse,
 } from "./types";
@@ -67,6 +70,22 @@ export function getIndexStatus(signal?: AbortSignal): Promise<IndexStatusRespons
   return request<IndexStatusResponse>("/index/status", { signal });
 }
 
+export function listDocuments(signal?: AbortSignal): Promise<IndexDocumentsResponse> {
+  return request<IndexDocumentsResponse>("/index/documents", { signal });
+}
+
+export function deleteDocument(filename: string): Promise<DeleteDocumentResponse> {
+  return request<DeleteDocumentResponse>(`/index/documents/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
+  });
+}
+
+export function clearIndex(): Promise<DeleteIndexResponse> {
+  return request<DeleteIndexResponse>("/index", { method: "DELETE" });
+}
+
 export function getAnalytics(days: number, signal?: AbortSignal): Promise<AnalyticsResponse> {
-  return request<AnalyticsResponse>(`/admin/analytics?days=${days}`, { signal });
+  // getTimezoneOffset lets the backend bucket days and hours in the viewer's local time.
+  const tz = new Date().getTimezoneOffset();
+  return request<AnalyticsResponse>(`/admin/analytics?days=${days}&tz_offset_minutes=${tz}`, { signal });
 }

@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
-from app.routers import chat, index
+from app.routers import admin, chat, index
 
 app = FastAPI(title="RAG Chatbot API")
 register_exception_handlers(app)
@@ -18,6 +18,7 @@ app.add_middleware(
 
 app.include_router(index.router)
 app.include_router(chat.router)
+app.include_router(admin.router)
 
 
 @app.get("/health")

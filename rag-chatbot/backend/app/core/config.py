@@ -15,6 +15,17 @@ def _resolve_chroma_dir() -> str:
     return str(path)
 
 
+def _resolve_analytics_db() -> str:
+    """Question log for the admin analytics; defaults to a file next to the Chroma data."""
+    raw = os.getenv("ANALYTICS_DB_PATH")
+    if not raw:
+        return str(Path(_resolve_chroma_dir()) / "question_log.sqlite3")
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (_BACKEND_ROOT / path).resolve()
+    return str(path)
+
+
 class Settings:
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_embedding_model: str = os.getenv(
@@ -28,6 +39,9 @@ class Settings:
     max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
     gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
     chroma_persist_dir: str = _resolve_chroma_dir()
+    analytics_db_path: str = _resolve_analytics_db()
+    # Question embeddings for topic clustering (Gemini MRL truncation; 768 keeps the log small).
+    question_embedding_dim: int = int(os.getenv("QUESTION_EMBEDDING_DIM", "768"))
     cors_origins: list[str] = [
         origin.strip()
         for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")

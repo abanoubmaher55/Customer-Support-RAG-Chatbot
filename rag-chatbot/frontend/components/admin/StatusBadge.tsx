@@ -14,7 +14,7 @@ export function StatusBadge({ status, label }: { status: Status; label: string }
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
         <circle cx="6" cy="6" r="6" fill={style.dot} />
         {status === "good" ? (
-          <path d="M3.5 6.2l1.6 1.6 3.4-3.6" stroke="#fff" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M3.5 6.2l1.6 1.6 3.4-3.6" stroke="var(--color-surface)" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
         ) : (
           <path d="M6 3.2v3.3M6 8.6v.1" stroke={status === "warning" ? "#0b0b0b" : "#fff"} strokeWidth="1.5" strokeLinecap="round" />
         )}

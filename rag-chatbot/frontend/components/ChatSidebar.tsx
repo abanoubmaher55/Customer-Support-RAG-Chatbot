@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { groupConversations, type Conversation } from "../lib/chatHistory";
-import { LogoMark, Wordmark } from "./Logo";
+import { TrashIcon } from "./ConfirmDialog";
 
 type ChatSidebarProps = {
   conversations: Conversation[];
@@ -31,18 +31,15 @@ export function ChatSidebar({
   const groups = groupConversations(filtered);
 
   return (
-    <div className="flex h-full w-72 flex-col border-r border-line bg-[#f4f2ec]">
+    <div className="flex h-full w-72 flex-col bg-bg">
       <div className="flex h-14 shrink-0 items-center justify-between px-4">
-        <div className="flex items-center gap-2">
-          <LogoMark size={26} />
-          <Wordmark />
-        </div>
+        <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Previous chats</h2>
         {onClose ? (
           <button
             type="button"
             onClick={onClose}
             aria-label="Hide chat history"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-white hover:text-ink"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
             <PanelIcon />
           </button>
@@ -53,12 +50,12 @@ export function ChatSidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="group flex w-full items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-sm font-medium text-ink shadow-[0_1px_2px_rgba(28,25,21,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(28,25,21,0.08)] active:translate-y-0"
+          className="group flex h-11 w-full items-center gap-2 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors duration-200 hover:border-accent"
         >
-          <span className="text-brand transition-transform duration-300 group-hover:rotate-90">
+          <span className="text-accent transition-transform duration-300 group-hover:rotate-90">
             <PlusIcon />
           </span>
-          New chat
+          New question
         </button>
         {conversations.length > 0 ? (
           <label className="relative block">
@@ -69,7 +66,7 @@ export function ChatSidebar({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search chats"
-              className="w-full rounded-xl border border-transparent bg-white/60 py-1.5 pl-8 pr-3 text-sm outline-none transition-colors placeholder:text-muted focus:border-line focus:bg-white"
+              className="h-10 w-full rounded-full border border-transparent bg-surface-2 pl-9 pr-4 text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-accent focus:bg-surface"
             />
           </label>
         ) : null}
@@ -85,7 +82,7 @@ export function ChatSidebar({
         ) : (
           groups.map((group) => (
             <div key={group.label} className="mb-4">
-              <h3 className="px-2 pb-1 text-xs font-medium text-muted">{group.label}</h3>
+              <h3 className="px-3 pb-1 text-xs font-medium text-muted">{group.label}</h3>
               <ul className="space-y-0.5">
                 {group.items.map((conversation, index) => (
                   <ConversationItem
@@ -136,28 +133,26 @@ function ConversationItem({
         type="button"
         onClick={onSelect}
         aria-current={active ? "page" : undefined}
-        className={`flex w-full items-center gap-2 rounded-xl py-2 pl-3 pr-9 text-left text-sm transition-colors duration-200 ${
-          active ? "bg-white text-ink shadow-[0_1px_2px_rgba(28,25,21,0.06)]" : "text-ink-2 hover:bg-white/70 hover:text-ink"
+        className={`flex min-h-10 w-full items-center gap-2 rounded-full py-2 pl-4 pr-10 text-left text-sm transition-colors duration-200 ${
+          active ? "bg-surface font-semibold text-ink ring-1 ring-line" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
         }`}
       >
         <span
           aria-hidden="true"
-          className={`absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-brand transition-all duration-300 ${
-            active ? "opacity-100" : "scale-y-0 opacity-0"
-          }`}
+          className={`h-1.5 w-1.5 shrink-0 rounded-full bg-accent transition-all duration-300 ${active ? "opacity-100" : "scale-0 opacity-0"}`}
         />
         <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
         {pending ? (
-          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" aria-label="Waiting for answer" />
+          <span className="h-2 w-2 shrink-0 animate-shimmer rounded-full border-2 border-accent" aria-label="Waiting for answer" />
         ) : null}
       </button>
       <button
         type="button"
         onClick={() => setRemoving(true)}
         aria-label={`Delete chat: ${conversation.title}`}
-        className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-muted opacity-0 transition-all duration-150 hover:bg-canvas hover:text-[#b3401f] focus-visible:opacity-100 group-hover:opacity-100"
+        className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted opacity-0 transition-all duration-150 hover:bg-danger-soft hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
       >
-        <TrashIcon />
+        <TrashIcon size={14} />
       </button>
     </li>
   );
@@ -165,7 +160,7 @@ function ConversationItem({
 
 export function PanelIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" className="block">
       <rect x="2.5" y="3" width="13" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
       <path d="M7 3v12" stroke="currentColor" strokeWidth="1.4" />
     </svg>
@@ -175,7 +170,7 @@ export function PanelIcon() {
 function PlusIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="block">
-      <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -188,24 +183,10 @@ function SearchIcon() {
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
-      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
     >
       <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
       <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.1a1 1 0 001 .9h3.8a1 1 0 001-.9l.6-8.1"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
     </svg>
   );
 }

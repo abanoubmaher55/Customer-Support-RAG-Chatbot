@@ -19,18 +19,18 @@ export function Card({ title, subtitle, table, legend, children, className = "",
 
   return (
     <section
-      className={`animate-fade-up rounded-3xl border border-line bg-white p-5 shadow-[0_1px_2px_rgba(28,25,21,0.04)] transition-opacity duration-300 ${
+      className={`animate-fade-up rounded-[28px] border border-line bg-surface p-5 sm:px-[22px] transition-opacity duration-300 ${
         dimmed ? "opacity-55" : ""
       } ${className}`}
       style={{ animationDelay: `${delay}ms` }}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold tracking-tight text-ink">{title}</h2>
+          <h2 className="font-display text-base font-bold tracking-tight text-ink">{title}</h2>
           {subtitle ? <p className="mt-0.5 text-sm text-ink-2">{subtitle}</p> : null}
         </div>
         {table ? (
-          <div className="flex rounded-full bg-canvas p-0.5 text-xs" role="group" aria-label={`${title} view`}>
+          <div className="flex rounded-full bg-surface-2 p-0.5 text-xs" role="group" aria-label={`${title} view`}>
             {(["chart", "table"] as const).map((option) => (
               <button
                 key={option}
@@ -38,7 +38,7 @@ export function Card({ title, subtitle, table, legend, children, className = "",
                 aria-pressed={view === option}
                 onClick={() => setView(option)}
                 className={`rounded-full px-2.5 py-1 capitalize transition-colors ${
-                  view === option ? "bg-white text-ink shadow-sm" : "text-ink-2 hover:text-ink"
+                  view === option ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink"
                 }`}
               >
                 {option}
@@ -80,7 +80,7 @@ export function DataTable({
   return (
     <div className="max-h-80 overflow-y-auto">
       <table className="w-full text-sm">
-        <thead className="sticky top-0 bg-white">
+        <thead className="sticky top-0 bg-surface">
           <tr className="border-b border-line text-xs text-ink-2">
             {columns.map((column) => (
               <th

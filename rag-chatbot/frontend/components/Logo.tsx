@@ -1,11 +1,26 @@
-/** Brand mark: a speech bubble on a rounded teal tile. Shared by both views. */
+import type { CSSProperties } from "react";
+
+/*
+ * Gradient X mark: a loss curve with two shrinking descent steps and an X at
+ * the minimum ("X marks the best answer"). Curve and dots use the accent; the
+ * X uses currentColor so it follows the theme's ink.
+ */
+
+type Dot = { cx: number; cy: number; r: number; mid: [number, number]; end: [number, number] };
+
+// Offsets are in viewBox units: each dot slides down the curve to the X at (32, 52).
+const DOTS: Dot[] = [
+  { cx: 9.3, cy: 15.3, r: 5.6, mid: [6, 21], end: [22.7, 36.7] },
+  { cx: 15.3, cy: 36.3, r: 4.2, mid: [7, 11], end: [16.7, 15.7] },
+];
+
 export function LogoMark({
-  size = 28,
+  size = 32,
   thinking = false,
   className = "",
 }: {
   size?: number;
-  /** Animates the dots inside the bubble, used while waiting for an answer. */
+  /** Dots descend the curve, used while waiting for an answer. */
   thinking?: boolean;
   className?: string;
 }) {
@@ -13,35 +28,70 @@ export function LogoMark({
     <svg
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox="0 0 64 64"
+      fill="none"
       aria-hidden="true"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 text-ink ${className}`}
     >
-      <rect width="24" height="24" rx="7" fill="var(--color-brand)" />
       <path
-        d="M6 7.6A2.6 2.6 0 018.6 5h6.8A2.6 2.6 0 0118 7.6v4.8a2.6 2.6 0 01-2.6 2.6h-4.1l-3.4 2.9a.5.5 0 01-.8-.4V15A2.6 2.6 0 016 12.4z"
-        fill="#fff"
+        d="M8 8C13 40 22 52 32 52C42 52 51 40 56 8"
+        stroke="var(--color-accent)"
+        strokeWidth="3.6"
+        strokeLinecap="round"
       />
-      {[9.4, 12, 14.6].map((cx, index) => (
+      {DOTS.map((dot, index) => (
         <circle
-          key={cx}
-          cx={cx}
-          cy="10"
-          r="1.05"
-          fill="var(--color-brand)"
-          className={thinking ? "animate-typing" : ""}
-          style={thinking ? { animationDelay: `${index * 160}ms`, transformBox: "fill-box", transformOrigin: "center" } : undefined}
+          key={dot.cx}
+          cx={dot.cx}
+          cy={dot.cy}
+          r={dot.r}
+          fill="var(--color-accent)"
+          className={thinking ? "animate-descend" : undefined}
+          style={
+            thinking
+              ? ({
+                  "--mid-x": `${dot.mid[0]}px`,
+                  "--mid-y": `${dot.mid[1]}px`,
+                  "--end-x": `${dot.end[0]}px`,
+                  "--end-y": `${dot.end[1]}px`,
+                  animationDelay: `${index * 220}ms`,
+                } as CSSProperties)
+              : undefined
+          }
         />
       ))}
+      <path
+        d="M25.5 45.5l13 13M38.5 45.5l-13 13"
+        stroke="currentColor"
+        strokeWidth="4.6"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
-export function Wordmark({ suffix }: { suffix?: string }) {
+/** "GRADIENT X" in Unbounded 800, with an optional muted section label after a divider. */
+export function Wordmark({ size = 20, section }: { size?: number; section?: string }) {
   return (
-    <span className="text-[15px] font-semibold tracking-tight text-ink">
-      RAG
-      {suffix ? <span className="font-normal text-muted"> {suffix}</span> : null}
+    <span className="flex items-center gap-2.5">
+      <span
+        className="whitespace-nowrap font-display font-extrabold leading-none tracking-tight text-ink"
+        style={{ fontSize: size }}
+      >
+        GRADIENT <span className="text-accent">X</span>
+      </span>
+      {section ? (
+        <span className="whitespace-nowrap border-l border-line pl-2.5 text-[13px] text-muted">{section}</span>
+      ) : null}
+    </span>
+  );
+}
+
+export function Lockup({ section, markSize = 34 }: { section?: string; markSize?: number }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <LogoMark size={markSize} />
+      <Wordmark section={section} />
     </span>
   );
 }

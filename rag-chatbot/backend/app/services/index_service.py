@@ -14,6 +14,7 @@ from pypdf import PdfReader
 
 from app.core.config import settings
 from app.core.exceptions import (
+    DocumentNotFoundError,
     EmbeddingFailedError,
     EmptyDocumentError,
     InvalidUploadError,
@@ -367,6 +368,55 @@ class IndexService:
             "total_documents": len(unique_docs),
             "total_chunks": len(ids),
         }
+
+    def list_documents(self) -> list[dict]:
+        """Return one entry per indexed file: {'filename', 'chunks', 'pages'}, sorted by filename."""
+        try:
+            metadatas = get_vectorstore().get(include=["metadatas"]).get("metadatas") or []
+        except Exception as exc:
+            raise StorageError(f"Failed to list indexed documents: {exc}") from exc
+
+        chunk_counts: dict[str, int] = {}
+        pages: dict[str, set[int]] = {}
+        for meta in metadatas:
+            filename = meta.get(METADATA_FILENAME_KEY) if meta else None
+            if not filename:
+                continue
+            chunk_counts[filename] = chunk_counts.get(filename, 0) + 1
+            page = meta.get(METADATA_PAGE_KEY)
+            if isinstance(page, int):
+                pages.setdefault(filename, set()).add(page)
+
+        return [
+            {
+                "filename": filename,
+                "chunks": chunk_counts[filename],
+                "pages": len(pages[filename]) if filename in pages else None,
+            }
+            for filename in sorted(chunk_counts, key=str.lower)
+        ]
+
+    def delete_document(self, filename: str) -> int:
+        """Delete every chunk of one file and return how many were deleted."""
+        try:
+            vectorstore = get_vectorstore()
+            ids = (
+                vectorstore.get(where={METADATA_FILENAME_KEY: filename}, include=[]).get("ids")
+                or []
+            )
+        except Exception as exc:
+            raise StorageError(f"Failed to look up '{filename}': {exc}") from exc
+
+        if not ids:
+            raise DocumentNotFoundError(f"Document '{filename}' is not in the index.")
+
+        try:
+            vectorstore.delete(ids=ids)
+        except Exception as exc:
+            raise StorageError(f"Failed to delete '{filename}': {exc}") from exc
+
+        logger.info("Deleted %d chunks for '%s'.", len(ids), filename)
+        return len(ids)
 
     def clear_index(self) -> int:
         """Delete all indexed chunks and return the number of deleted chunks."""
