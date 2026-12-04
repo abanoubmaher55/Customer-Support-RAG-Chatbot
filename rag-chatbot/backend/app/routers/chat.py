@@ -1,13 +1,11 @@
-import logging
 import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
+from app.logger import chat as chat_log
 from app.models.schemas import ChatRequest, ChatResponse, Source
 from app.services import question_log
 from app.services.chat_service import ChatService
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -25,7 +23,7 @@ def _log_question(
         try:
             embedding = question_log.embed_for_clustering([message])[0]
         except Exception as exc:  # embedded later, when analytics run
-            logger.warning("Embedding the question for analytics failed (will retry later): %s", exc)
+            chat_log.log_question_embed_failed(exc)
     try:
         question_log.record_question(
             message,
@@ -36,7 +34,7 @@ def _log_question(
             embedding=embedding,
         )
     except Exception:
-        logger.exception("Recording the question for analytics failed.")
+        chat_log.log_question_record_failed()
 
 
 def get_chat_service() -> ChatService:
@@ -73,11 +71,7 @@ async def chat(
     chat_service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
     start_time = time.perf_counter()
-    logger.info(
-        "POST /chat received | session_id=%s | message_len=%d",
-        request.session_id,
-        len(request.message),
-    )
+    chat_log.log_chat_received(request.session_id, len(request.message))
 
     try:
         response = chat_service.ask(
@@ -85,21 +79,18 @@ async def chat(
             session_id=request.session_id,
         )
     except NotImplementedError:
-        logger.warning(
-            "ChatService.ask is not implemented yet; returning mock response | session_id=%s",
-            request.session_id,
-        )
+        chat_log.log_chat_mock_fallback(request.session_id)
         response = _build_mock_chat_response(request)
     except HTTPException:
         raise
     except ValueError as exc:
-        logger.warning("Invalid chat request: %s", exc)
+        chat_log.log_chat_invalid_request(exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
     except Exception as exc:
-        logger.exception("Unexpected error while processing chat request.")
+        chat_log.log_chat_unexpected_error()
         _log_question(
             request.message,
             request.session_id,
@@ -113,12 +104,7 @@ async def chat(
         ) from exc
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000
-    logger.info(
-        "POST /chat completed | session_id=%s | sources=%d | elapsed_ms=%.1f",
-        request.session_id,
-        len(response.sources),
-        elapsed_ms,
-    )
+    chat_log.log_chat_completed(request.session_id, len(response.sources), elapsed_ms)
     # After the reply is sent: embed the question and store it for the analytics.
     background_tasks.add_task(
         _log_question,

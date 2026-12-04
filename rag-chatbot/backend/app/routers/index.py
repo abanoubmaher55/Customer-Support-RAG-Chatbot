@@ -1,4 +1,3 @@
-import logging
 import time
 from pathlib import Path
 
@@ -7,6 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.exceptions import AppError
+from app.logger import index as index_log
 from app.models.schemas import (
     DeleteDocumentResponse,
     DeleteIndexResponse,
@@ -15,14 +15,8 @@ from app.models.schemas import (
     IndexStatusResponse,
 )
 from app.services.index_service import IndexService
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/index", tags=["index"])
-
-_MOCK_CHUNKS_PER_DOC = 10
-
-# In-memory fallback state used only when IndexService is not implemented yet.
-_mock_indexed_filenames: list[str] = []
 
 
 def get_index_service() -> IndexService:
@@ -93,46 +87,29 @@ async def upload_documents(
             await upload.close()
 
     filenames_preview = [name for name, _ in parsed_files]
-    logger.info(
-        "POST /index/upload received | file_count=%d | filenames=%s",
-        len(parsed_files),
-        filenames_preview,
-    )
+    index_log.log_upload_received(filenames_preview)
 
     try:
         indexed_count, indexed_filenames = await run_in_threadpool(
             index_service.index_files, parsed_files
         )
-    except NotImplementedError:
-        logger.warning(
-            "IndexService.index_files is not implemented yet; returning mock response."
-        )
-        indexed_filenames = filenames_preview
-        indexed_count = len(indexed_filenames)
-        for name in indexed_filenames:
-            if name not in _mock_indexed_filenames:
-                _mock_indexed_filenames.append(name)
     except (HTTPException, AppError):
         raise
     except ValueError as exc:
-        logger.warning("Validation error during document indexing: %s", exc)
+        index_log.log_upload_validation_error(exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
     except Exception as exc:
-        logger.exception("Unexpected error while indexing uploaded files.")
+        index_log.log_upload_unexpected_error()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while indexing the uploaded files.",
         ) from exc
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000
-    logger.info(
-        "POST /index/upload completed | indexed_count=%d | elapsed_ms=%.1f",
-        indexed_count,
-        elapsed_ms,
-    )
+    index_log.log_upload_completed(indexed_count, elapsed_ms)
     return IndexResponse(
         status="ok",
         indexed_count=indexed_count,
@@ -149,32 +126,22 @@ async def upload_documents(
 async def get_index_status(
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexStatusResponse:
-    logger.info("GET /index/status received")
+    index_log.log_status_received()
 
     try:
         stats = await run_in_threadpool(index_service.get_collection_stats)
         total_documents = int(stats.get("total_documents", 0))
         total_chunks = int(stats.get("total_chunks", 0))
-    except NotImplementedError:
-        logger.warning(
-            "IndexService.get_collection_stats is not implemented yet; returning mock stats."
-        )
-        total_documents = len(_mock_indexed_filenames)
-        total_chunks = total_documents * _MOCK_CHUNKS_PER_DOC
     except (HTTPException, AppError):
         raise
     except Exception as exc:
-        logger.exception("Unexpected error while retrieving index status.")
+        index_log.log_status_error()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while retrieving index status.",
         ) from exc
 
-    logger.info(
-        "GET /index/status completed | total_documents=%d | total_chunks=%d",
-        total_documents,
-        total_chunks,
-    )
+    index_log.log_status_completed(total_documents, total_chunks)
     return IndexStatusResponse(
         total_documents=total_documents,
         total_chunks=total_chunks,
@@ -190,20 +157,20 @@ async def get_index_status(
 async def list_documents(
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexDocumentsResponse:
-    logger.info("GET /index/documents received")
+    index_log.log_list_documents_received()
 
     try:
         documents = await run_in_threadpool(index_service.list_documents)
     except (HTTPException, AppError):
         raise
     except Exception as exc:
-        logger.exception("Unexpected error while listing indexed documents.")
+        index_log.log_list_documents_error()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while listing indexed documents.",
         ) from exc
 
-    logger.info("GET /index/documents completed | documents=%d", len(documents))
+    index_log.log_list_documents_completed(len(documents))
     return IndexDocumentsResponse(documents=documents)
 
 
@@ -217,24 +184,20 @@ async def delete_document(
     filename: str,
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteDocumentResponse:
-    logger.info("DELETE /index/documents received | filename=%s", filename)
+    index_log.log_delete_document_received(filename)
 
     try:
         deleted_chunks = await run_in_threadpool(index_service.delete_document, filename)
     except (HTTPException, AppError):
         raise
     except Exception as exc:
-        logger.exception("Unexpected error while deleting '%s'.", filename)
+        index_log.log_delete_document_error(filename)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while removing the document.",
         ) from exc
 
-    logger.info(
-        "DELETE /index/documents completed | filename=%s | deleted_chunks=%d",
-        filename,
-        deleted_chunks,
-    )
+    index_log.log_delete_document_completed(filename, deleted_chunks)
     return DeleteDocumentResponse(status="ok", filename=filename, deleted_chunks=deleted_chunks)
 
 
@@ -247,26 +210,20 @@ async def delete_document(
 async def clear_index(
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteIndexResponse:
-    logger.info("DELETE /index received")
+    index_log.log_clear_index_received()
 
     try:
         deleted_chunks = await run_in_threadpool(index_service.clear_index)
-    except NotImplementedError:
-        logger.warning(
-            "IndexService.clear_index is not implemented yet; clearing mock state."
-        )
-        deleted_chunks = len(_mock_indexed_filenames) * _MOCK_CHUNKS_PER_DOC
-        _mock_indexed_filenames.clear()
     except (HTTPException, AppError):
         raise
     except Exception as exc:
-        logger.exception("Unexpected error while clearing index.")
+        index_log.log_clear_index_error()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while clearing the index.",
         ) from exc
 
-    logger.info("DELETE /index completed | deleted_chunks=%d", deleted_chunks)
+    index_log.log_clear_index_completed(deleted_chunks)
     return DeleteIndexResponse(
         status="ok",
         deleted_chunks=deleted_chunks,

@@ -1,6 +1,5 @@
 import hashlib
 import io
-import logging
 import math
 import os
 import re
@@ -20,14 +19,13 @@ from app.core.exceptions import (
     InvalidUploadError,
     StorageError,
 )
+from app.logger import index as index_log
 from app.services.vectorstore import (
     METADATA_FILE_HASH_KEY,
     METADATA_FILENAME_KEY,
     METADATA_PAGE_KEY,
     get_vectorstore,
 )
-
-logger = logging.getLogger(__name__)
 
 BATCH_MAX_CHUNKS = 80
 BATCH_MAX_EST_TOKENS = 24_000
@@ -224,9 +222,7 @@ class IndexService:
                             self.retry_base_delay * (2**attempt),
                             MAX_RETRY_DELAY_SECONDS,
                         )
-                    logger.warning(
-                        "Rate limit hit while indexing '%s' (attempt %d/%d). "
-                        "Retrying in %.1fs...",
+                    index_log.log_rate_limit_retry(
                         filename,
                         attempt + 1,
                         self.max_embed_retries,
@@ -250,17 +246,9 @@ class IndexService:
             return
         try:
             vectorstore.delete(ids=chunk_ids)
-            logger.warning(
-                "Rolled back %d partial chunks for '%s'.",
-                len(chunk_ids),
-                filename,
-            )
+            index_log.log_rollback_succeeded(filename, len(chunk_ids))
         except Exception:
-            logger.exception(
-                "Rollback failed for '%s' (%d orphaned chunks).",
-                filename,
-                len(chunk_ids),
-            )
+            index_log.log_rollback_failed(filename, len(chunk_ids))
 
     def index_files(self, files: list[tuple[str, bytes]]) -> tuple[int, list[str]]:
         """Parse, chunk, embed, and store uploaded files.
@@ -304,13 +292,13 @@ class IndexService:
                 meta and meta.get(METADATA_FILE_HASH_KEY) == file_hash
                 for meta in old_metadatas
             ):
-                logger.info("Skipping '%s': content hash unchanged.", filename)
+                index_log.log_file_skipped(filename)
                 continue
 
-            logger.info("Step 1/3: Loading '%s'...", filename)
+            index_log.log_loading_file(filename)
             docs = self._load_documents(filename, raw_bytes, file_hash)
 
-            logger.info("Step 2/3: Chunking '%s'...", filename)
+            index_log.log_chunking_file(filename)
             chunks = self.splitter.split_documents(docs)
             if not chunks:
                 raise EmptyDocumentError(
@@ -318,12 +306,7 @@ class IndexService:
                 )
 
             batches = self._build_batches(chunks)
-            logger.info(
-                "Step 3/3: Embedding and storing %d chunks in %d batch(es) for '%s'...",
-                len(chunks),
-                len(batches),
-                filename,
-            )
+            index_log.log_embedding_batches(filename, len(chunks), len(batches))
             inserted_ids: list[str] = []
             try:
                 for batch in batches:
@@ -333,14 +316,10 @@ class IndexService:
 
                 if old_ids:
                     vectorstore.delete(ids=old_ids)
-                    logger.info(
-                        "Replaced %d outdated chunks for '%s'.",
-                        len(old_ids),
-                        filename,
-                    )
+                    index_log.log_replaced_chunks(filename, len(old_ids))
             except Exception:
                 self._rollback_chunks(vectorstore, inserted_ids, filename)
-                logger.exception("Indexing failed for '%s'.", filename)
+                index_log.log_indexing_failed(filename)
                 raise
 
             indexed_count += 1
@@ -415,7 +394,7 @@ class IndexService:
         except Exception as exc:
             raise StorageError(f"Failed to delete '{filename}': {exc}") from exc
 
-        logger.info("Deleted %d chunks for '%s'.", len(ids), filename)
+        index_log.log_deleted_document_chunks(filename, len(ids))
         return len(ids)
 
     def clear_index(self) -> int:
@@ -425,7 +404,7 @@ class IndexService:
             ids = vectorstore.get(include=[]).get("ids") or []
             if ids:
                 vectorstore.delete(ids=ids)
-                logger.info("Cleared %d chunks from index.", len(ids))
+                index_log.log_cleared_index_chunks(len(ids))
         except Exception as exc:
             raise StorageError(f"Failed to clear index: {exc}") from exc
         return len(ids)
