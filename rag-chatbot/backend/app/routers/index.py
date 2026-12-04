@@ -7,7 +7,13 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.exceptions import AppError
-from app.models.schemas import DeleteIndexResponse, IndexResponse, IndexStatusResponse
+from app.models.schemas import (
+    DeleteDocumentResponse,
+    DeleteIndexResponse,
+    IndexDocumentsResponse,
+    IndexResponse,
+    IndexStatusResponse,
+)
 from app.services.index_service import IndexService
 logger = logging.getLogger(__name__)
 
@@ -173,6 +179,63 @@ async def get_index_status(
         total_documents=total_documents,
         total_chunks=total_chunks,
     )
+
+
+@router.get(
+    "/documents",
+    response_model=IndexDocumentsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List indexed documents with their chunk counts",
+)
+async def list_documents(
+    index_service: IndexService = Depends(get_index_service),
+) -> IndexDocumentsResponse:
+    logger.info("GET /index/documents received")
+
+    try:
+        documents = await run_in_threadpool(index_service.list_documents)
+    except (HTTPException, AppError):
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error while listing indexed documents.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An unexpected error occurred while listing indexed documents.",
+        ) from exc
+
+    logger.info("GET /index/documents completed | documents=%d", len(documents))
+    return IndexDocumentsResponse(documents=documents)
+
+
+@router.delete(
+    "/documents/{filename}",
+    response_model=DeleteDocumentResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Remove one indexed document and all of its chunks",
+)
+async def delete_document(
+    filename: str,
+    index_service: IndexService = Depends(get_index_service),
+) -> DeleteDocumentResponse:
+    logger.info("DELETE /index/documents received | filename=%s", filename)
+
+    try:
+        deleted_chunks = await run_in_threadpool(index_service.delete_document, filename)
+    except (HTTPException, AppError):
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error while deleting '%s'.", filename)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An unexpected error occurred while removing the document.",
+        ) from exc
+
+    logger.info(
+        "DELETE /index/documents completed | filename=%s | deleted_chunks=%d",
+        filename,
+        deleted_chunks,
+    )
+    return DeleteDocumentResponse(status="ok", filename=filename, deleted_chunks=deleted_chunks)
 
 
 @router.delete(

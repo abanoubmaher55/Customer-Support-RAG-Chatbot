@@ -28,6 +28,12 @@ class EmptyDocumentError(AppError, ValueError):
     status_code = status.HTTP_400_BAD_REQUEST
 
 
+class DocumentNotFoundError(AppError):
+    """Raised when a document to remove has no chunks in the index (HTTP 404)."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+
+
 class EmbeddingFailedError(AppError):
     """Raised when the external embedding provider call fails or exhausts retries (HTTP 502)."""
 

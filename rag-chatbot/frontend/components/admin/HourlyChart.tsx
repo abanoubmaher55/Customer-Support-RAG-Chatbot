@@ -103,7 +103,7 @@ export function HourlyChart({ values }: { values: number[] }) {
 
       {active !== null ? (
         <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-xl border border-line bg-white px-3 py-2 text-xs shadow-[0_8px_24px_rgba(28,25,21,0.12)]"
+          className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-xl border border-line bg-surface px-3 py-2 text-xs shadow-[0_8px_24px_rgb(0_0_0/0.16)]"
           style={{
             left: Math.min(width - 60, Math.max(60, M.left + active * band + band / 2)),
             top: Math.max(0, y(values[active]) - 58),

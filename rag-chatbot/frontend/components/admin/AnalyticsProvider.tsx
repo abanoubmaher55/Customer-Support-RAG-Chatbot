@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { getAnalytics, getIndexStatus } from "../../lib/api";
+import { ApiError, getAnalytics } from "../../lib/api";
 import { buildSampleAnalytics } from "../../lib/sampleAnalytics";
-import type { AnalyticsResponse, IndexStatusResponse } from "../../lib/types";
+import type { AnalyticsResponse } from "../../lib/types";
 
 export const RANGE_OPTIONS = [7, 30, 90] as const;
 export type RangeDays = (typeof RANGE_OPTIONS)[number];
@@ -15,8 +15,9 @@ type AnalyticsState = {
   data: AnalyticsResponse | null;
   /** "live" when the backend served it, "sample" when it is placeholder data. */
   source: "live" | "sample" | null;
+  /** Why sample data is showing: the endpoint is missing, or the request failed. */
+  sampleReason: string | null;
   loading: boolean;
-  indexStatus: IndexStatusResponse | null;
   refresh: () => void;
 };
 
@@ -26,8 +27,8 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
   const [days, setDays] = useState<RangeDays>(30);
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [source, setSource] = useState<AnalyticsState["source"]>(null);
+  const [sampleReason, setSampleReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [indexStatus, setIndexStatus] = useState<IndexStatusResponse | null>(null);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
@@ -38,20 +39,20 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
       .then((result) => {
         setData(result);
         setSource("live");
+        setSampleReason(null);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         setData(buildSampleAnalytics(days));
         setSource("sample");
+        setSampleReason(
+          error instanceof ApiError && error.status === 404
+            ? "The backend doesn't serve GET /admin/analytics."
+            : `Live analytics couldn't load: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
-      });
-
-    getIndexStatus(controller.signal)
-      .then(setIndexStatus)
-      .catch(() => {
-        if (!controller.signal.aborted) setIndexStatus(null);
       });
 
     return () => controller.abort();
@@ -60,9 +61,7 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
 
   return (
-    <AnalyticsContext.Provider
-      value={{ days, setDays, data, source, loading, indexStatus, refresh }}
-    >
+    <AnalyticsContext.Provider value={{ days, setDays, data, source, sampleReason, loading, refresh }}>
       {children}
     </AnalyticsContext.Provider>
   );

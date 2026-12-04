@@ -1,4 +1,4 @@
-import type { AnalyticsResponse, FrequentQuestion } from "./types";
+import type { AnalyticsResponse, FrequentQuestion, TopicClusterReport } from "./types";
 
 /*
  * Placeholder analytics shown while the backend has no /admin/analytics
@@ -130,5 +130,121 @@ export function buildSampleAnalytics(days: number, now = new Date()): AnalyticsR
       citations: Math.round(citations * sourceWeights[index]),
     })),
     recent_questions: recent,
+    topic_clusters: sampleTopicClusters(days, random),
+  };
+}
+
+// Discovered-topic sample: points scattered around a centre per topic, like a 2-D UMAP map.
+const SAMPLE_TOPICS = [
+  {
+    label: "Shipping delays",
+    share: 0.34,
+    prev: 0.21,
+    answered: 0.58,
+    at: [0.24, 0.3],
+    keywords: ["late", "delivery", "delayed", "tracking"],
+    examples: [
+      "My order is late, it was supposed to arrive three days ago",
+      "Why is my delivery delayed?",
+      "Tracking hasn't updated in a week, is my order lost?",
+    ],
+  },
+  {
+    label: "Refund status",
+    share: 0.18,
+    prev: 0.2,
+    answered: 0.81,
+    at: [0.74, 0.22],
+    keywords: ["refund", "money back", "card"],
+    examples: ["How long does a refund take?", "My refund was approved two weeks ago and still nothing"],
+  },
+  {
+    label: "Returns & exchanges",
+    share: 0.14,
+    prev: 0.16,
+    answered: 0.9,
+    at: [0.8, 0.6],
+    keywords: ["return", "exchange", "size"],
+    examples: ["How do I return an item?", "I got the wrong size, how do I exchange it?"],
+  },
+  {
+    label: "Login & password",
+    share: 0.12,
+    prev: 0.14,
+    answered: 0.95,
+    at: [0.2, 0.76],
+    keywords: ["password", "login", "reset"],
+    examples: ["The password reset email never arrives", "I can't log in to my account"],
+  },
+  {
+    label: "Payment failures",
+    share: 0.1,
+    prev: 0.11,
+    answered: 0.7,
+    at: [0.52, 0.86],
+    keywords: ["payment", "charged", "declined"],
+    examples: ["I was charged twice for one order", "Why was my payment declined?"],
+  },
+  {
+    label: "Talk to an agent",
+    share: 0.06,
+    prev: 0.07,
+    answered: 0.3,
+    at: [0.5, 0.5],
+    keywords: ["agent", "human", "phone"],
+    examples: ["I want to talk to a real person"],
+  },
+];
+
+function sampleTopicClusters(days: number, random: () => number): TopicClusterReport {
+  const total = 240;
+  const noise = 14;
+  const shareSum = SAMPLE_TOPICS.reduce((sum, topic) => sum + topic.share, 0);
+  const points: TopicClusterReport["points"] = [];
+
+  const topics = SAMPLE_TOPICS.map((topic, id) => {
+    const count = Math.round(((total - noise) * topic.share) / shareSum);
+    for (let i = 0; i < count; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = Math.sqrt(random()) * 0.09;
+      points.push({
+        x: topic.at[0] + Math.cos(angle) * radius,
+        y: topic.at[1] + Math.sin(angle) * radius * 0.8,
+        topic_id: id,
+        question: topic.examples[i % topic.examples.length],
+      });
+    }
+    return {
+      id,
+      label: topic.label,
+      keywords: topic.keywords,
+      count,
+      share: count / total,
+      previous_share: topic.prev,
+      answered_rate: topic.answered,
+      examples: topic.examples,
+      centroid: { x: topic.at[0], y: topic.at[1], topic_id: id, question: topic.label },
+    };
+  });
+
+  for (let i = 0; i < noise; i += 1) {
+    points.push({ x: 0.05 + random() * 0.9, y: 0.05 + random() * 0.9, topic_id: -1, question: "Do you have a store in Alexandria?" });
+  }
+
+  const period = days === 7 ? "this week" : `in the last ${days} days`;
+  const before = days === 7 ? "the week before" : `the previous ${days} days`;
+  return {
+    status: "ok",
+    method: "hdbscan",
+    label_source: "llm",
+    message: null,
+    insight: `${Math.round(topics[0].share * 100)}% of customer questions ${period} are about Shipping delays, up from 21% ${before}.`,
+    question_count: total,
+    embedded_count: total,
+    noise_count: noise,
+    params: { umap_n_neighbors: 15, umap_n_components: 5, hdbscan_min_cluster_size: 7 },
+    topics,
+    points,
+    generated_at: new Date().toISOString(),
   };
 }

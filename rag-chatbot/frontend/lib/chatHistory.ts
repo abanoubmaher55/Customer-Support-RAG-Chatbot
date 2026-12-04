@@ -1,4 +1,16 @@
-import type { ChatMessage } from "../components/MessageBubble";
+import type { Source } from "./types";
+
+export type ChatRole = "user" | "assistant";
+
+export type ChatMessage = {
+  id: string;
+  role: ChatRole;
+  content: string;
+  sources?: Source[];
+  isError?: boolean;
+  /** The reader's Helpful / Not quite choice on an answer, kept with the chat. */
+  feedback?: "up" | "down";
+};
 
 /*
  * Previous chats live in this browser's localStorage. The backend has no

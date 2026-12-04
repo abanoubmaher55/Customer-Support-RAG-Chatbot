@@ -7,6 +7,7 @@ import { HourlyChart } from "../../../components/admin/HourlyChart";
 import { LoadingState } from "../../../components/admin/LoadingState";
 import { RankedBars } from "../../../components/admin/RankedBars";
 import { StatusBadge } from "../../../components/admin/StatusBadge";
+import { TopicClustersCard, TopicInsight } from "../../../components/admin/TopicClusters";
 import { formatCount, formatHour, formatPercent, formatRelative } from "../../../lib/format";
 import type { FrequentQuestion } from "../../../lib/types";
 
@@ -23,11 +24,13 @@ export default function AnalyticsPage() {
     ? data.top_questions.filter((item) => item.question.toLowerCase().includes(needle))
     : data.top_questions;
   const maxCount = Math.max(1, ...data.top_questions.map((item) => item.count));
-  const totalTopics = data.topics.reduce((sum, topic) => sum + topic.count, 0);
   const peakHour = data.hourly.indexOf(Math.max(...data.hourly));
 
   return (
     <div className="space-y-4">
+      <TopicInsight report={data.topic_clusters} />
+      <TopicClustersCard report={data.topic_clusters} dimmed={loading} />
+
       <Card
         title="Most frequent questions"
         subtitle={`Ranked by how often they were asked in the last ${days} days`}
@@ -41,7 +44,7 @@ export default function AnalyticsPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter questions"
-            className="w-full rounded-full border border-line bg-canvas py-2 pl-9 pr-4 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted focus:border-[#d8d4c8] focus:bg-white focus:shadow-[0_4px_16px_rgba(28,25,21,0.06)]"
+            className="w-full rounded-full border border-line bg-surface-2 h-10 pl-9 pr-4 text-sm text-ink outline-none transition-[border-color,box-shadow] placeholder:text-muted focus:border-accent focus:bg-surface"
           />
         </label>
         <div className="overflow-x-auto">
@@ -87,7 +90,7 @@ export default function AnalyticsPage() {
               {data.unanswered_questions.slice(0, 6).map((item, index) => (
                 <li
                   key={item.question}
-                  className="flex animate-fade-up items-center justify-between gap-3 rounded-2xl border border-line px-3 py-2.5 transition-colors hover:bg-canvas"
+                  className="flex animate-fade-up items-center justify-between gap-3 rounded-2xl border border-line px-3 py-2.5 transition-colors hover:bg-surface-2"
                   style={{ animationDelay: `${120 + index * 50}ms` }}
                 >
                   <div className="min-w-0">
@@ -96,7 +99,7 @@ export default function AnalyticsPage() {
                       Answered {formatPercent(item.answered_rate)} of the time · {formatRelative(item.last_asked)}
                     </p>
                   </div>
-                  <span className="tabular shrink-0 rounded-full bg-canvas px-2.5 py-1 text-xs font-medium text-ink">
+                  <span className="tabular shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink">
                     {formatCount(item.count)} missed
                   </span>
                 </li>
@@ -108,57 +111,32 @@ export default function AnalyticsPage() {
           </p>
         </Card>
 
-        <Card
-          title="Topics"
-          subtitle="Share of questions by subject"
-          delay={140}
-          dimmed={loading}
-          table={
-            <DataTable
-              columns={[{ label: "Topic" }, { label: "Questions", align: "right" }, { label: "Share", align: "right" }]}
-              rows={data.topics.map((topic) => [
-                topic.topic,
-                formatCount(topic.count),
-                formatPercent(topic.count / Math.max(1, totalTopics)),
-              ])}
+        <Card title="Most cited documents" subtitle="Sources used in answers" delay={140} dimmed={loading}>
+          {data.top_sources.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted">No answers cited a document in this range.</p>
+          ) : (
+            <RankedBars
+              unit="citations"
+              rows={data.top_sources.map((source) => ({ label: source.filename, value: source.citations }))}
             />
-          }
-        >
-          <RankedBars
-            unit="questions"
-            rows={data.topics.map((topic) => ({
-              label: topic.topic,
-              value: topic.count,
-              detail: formatPercent(topic.count / Math.max(1, totalTopics)),
-            }))}
-          />
+          )}
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card
-          title="Activity by hour"
-          subtitle={`Busiest around ${formatHour(peakHour)}`}
-          className="lg:col-span-2"
-          delay={200}
-          dimmed={loading}
-          table={
-            <DataTable
-              columns={[{ label: "Hour" }, { label: "Questions", align: "right" }]}
-              rows={data.hourly.map((value, hour) => [`${formatHour(hour)}–${formatHour((hour + 1) % 24)}`, formatCount(value)])}
-            />
-          }
-        >
-          <HourlyChart values={data.hourly} />
-        </Card>
-
-        <Card title="Most cited documents" subtitle="Sources used in answers" delay={260} dimmed={loading}>
-          <RankedBars
-            unit="citations"
-            rows={data.top_sources.map((source) => ({ label: source.filename, value: source.citations }))}
+      <Card
+        title="Activity by hour"
+        subtitle={`Busiest around ${formatHour(peakHour)}, your local time`}
+        delay={200}
+        dimmed={loading}
+        table={
+          <DataTable
+            columns={[{ label: "Hour" }, { label: "Questions", align: "right" }]}
+            rows={data.hourly.map((value, hour) => [`${formatHour(hour)}–${formatHour((hour + 1) % 24)}`, formatCount(value)])}
           />
-        </Card>
-      </div>
+        }
+      >
+        <HourlyChart values={data.hourly} />
+      </Card>
     </div>
   );
 }
@@ -168,7 +146,7 @@ function QuestionRow({ item, rank, max, delay }: { item: FrequentQuestion; rank:
 
   return (
     <tr
-      className="group animate-fade-in border-b border-line/60 transition-colors last:border-0 hover:bg-canvas"
+      className="group animate-fade-in border-b border-line/60 transition-colors last:border-0 hover:bg-surface-2"
       style={{ animationDelay: `${delay}ms` }}
     >
       <td className="tabular py-2.5 text-ink-2">{rank}</td>

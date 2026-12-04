@@ -73,7 +73,7 @@ export function TrendChart({ dates, series }: { dates: string[]; series: TrendSe
         onKeyDown={onKeyDown}
         onFocus={() => setActive((current) => current ?? n - 1)}
         onBlur={() => setActive(null)}
-        className="block rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#d8d4c8]"
+        className="block rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         {ticks.map((tick) => (
           <g key={tick}>
@@ -120,7 +120,7 @@ export function TrendChart({ dates, series }: { dates: string[]; series: TrendSe
           ))}
           {endLabels.map(({ s, value, y: labelY }) => (
             <g key={`${s.key}-end`} className="animate-fade-in [animation-delay:900ms]">
-              <circle cx={x(n - 1)} cy={labelY} r="4" fill={s.color} stroke="#fff" strokeWidth="2" />
+              <circle cx={x(n - 1)} cy={labelY} r="4" fill={s.color} stroke="var(--color-surface)" strokeWidth="2" />
               <text x={x(n - 1) + 10} y={labelY} dy="0.32em" className="tabular fill-ink text-[11px] font-medium">
                 {formatCount(value)}
               </text>
@@ -132,7 +132,7 @@ export function TrendChart({ dates, series }: { dates: string[]; series: TrendSe
           <g pointerEvents="none">
             <line x1={x(active)} x2={x(active)} y1={M.top} y2={y(0)} stroke="var(--color-axis)" strokeWidth="1" shapeRendering="crispEdges" />
             {series.map((s) => (
-              <circle key={s.key} cx={x(active)} cy={y(s.values[active])} r="4" fill={s.color} stroke="#fff" strokeWidth="2" />
+              <circle key={s.key} cx={x(active)} cy={y(s.values[active])} r="4" fill={s.color} stroke="var(--color-surface)" strokeWidth="2" />
             ))}
           </g>
         ) : null}
@@ -150,7 +150,7 @@ export function TrendChart({ dates, series }: { dates: string[]; series: TrendSe
 
       {active !== null ? (
         <div
-          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-xl border border-line bg-white px-3 py-2 text-xs shadow-[0_8px_24px_rgba(28,25,21,0.12)]"
+          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-xl border border-line bg-surface px-3 py-2 text-xs shadow-[0_8px_24px_rgb(0_0_0/0.16)]"
           style={{ left: tooltipLeft, transform: flip ? "translateX(calc(-100% - 12px))" : "translateX(12px)" }}
         >
           <p className="mb-1 text-ink-2">{formatShortDate(dates[active])}</p>
