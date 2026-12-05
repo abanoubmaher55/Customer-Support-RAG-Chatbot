@@ -1,11 +1,11 @@
 import threading
 
-from google import genai
 from google.genai import types
 from langchain_chroma import Chroma
 from langchain_core.embeddings import Embeddings
 
 from app.core.config import settings
+from app.core.gemini import clear_gemini_client_cache, get_gemini_client
 
 # Shared ChromaDB contract used by both IndexService (Person 1) and ChatService (Person 2)
 COLLECTION_NAME = "customer_support_docs"
@@ -34,7 +34,7 @@ class GeminiEmbeddings(Embeddings):
         self.model = model
         self.document_task_type = document_task_type
         self.query_task_type = query_task_type
-        self._client = genai.Client(api_key=api_key or None)
+        self._client = get_gemini_client(api_key)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -87,7 +87,8 @@ def get_vectorstore() -> Chroma:
 
 
 def clear_vectorstore_cache() -> None:
-    """Clear cached embeddings and Chroma handles (useful in tests or config reloads)."""
+    """Clear cached embeddings, Chroma handles, and shared GenAI clients."""
     with _cache_lock:
         _vectorstore_cache.clear()
         _embeddings_cache.clear()
+    clear_gemini_client_cache()

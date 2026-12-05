@@ -40,6 +40,12 @@ class EmbeddingFailedError(AppError):
     status_code = status.HTTP_502_BAD_GATEWAY
 
 
+class OcrFailedError(AppError):
+    """Raised when Gemini Vision OCR fails or exhausts retries (HTTP 502)."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+
+
 class StorageError(AppError):
     """Raised when reading from or persisting to the vector store fails (HTTP 500)."""
 

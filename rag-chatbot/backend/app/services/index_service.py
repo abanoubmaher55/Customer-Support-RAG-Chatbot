@@ -2,7 +2,6 @@ import hashlib
 import io
 import math
 import os
-import re
 import time
 import uuid
 from pathlib import Path
@@ -13,13 +12,22 @@ from pypdf import PdfReader
 
 from app.core.config import settings
 from app.core.exceptions import (
+    AppError,
     DocumentNotFoundError,
     EmbeddingFailedError,
     EmptyDocumentError,
     InvalidUploadError,
     StorageError,
 )
+from app.core.gemini import (
+    MAX_RETRY_DELAY_SECONDS,
+    compute_retry_delay,
+    is_daily_quota_error,
+    is_rate_limit_error,
+    parse_retry_delay,
+)
 from app.logger import index as index_log
+from app.services.ocr_service import extract_text_from_pdf_page
 from app.services.vectorstore import (
     METADATA_FILE_HASH_KEY,
     METADATA_FILENAME_KEY,
@@ -31,15 +39,8 @@ BATCH_MAX_CHUNKS = 80
 BATCH_MAX_EST_TOKENS = 24_000
 MAX_EMBED_RETRIES = 3
 RETRY_BASE_DELAY_SECONDS = 2.0
-MAX_RETRY_DELAY_SECONDS = 65.0
 
-_RATE_LIMIT_MARKERS = ("429", "quota", "rate limit", "resource exhausted", "resource_exhausted")
-_DAILY_QUOTA_MARKERS = ("perday", "per_day", "daily")
 _EMBEDDING_ERROR_MARKERS = ("google", "gemini", "api", "auth", "key", "permission", "deadline")
-_RETRY_DELAY_PATTERNS = (
-    re.compile(r"retry in (\d+(?:\.\d+)?)s", re.IGNORECASE),
-    re.compile(r"['\"]retryDelay['\"]\s*:\s*['\"](\d+(?:\.\d+)?)s['\"]", re.IGNORECASE),
-)
 
 
 class IndexService:
@@ -143,18 +144,30 @@ class IndexService:
                 )
             try:
                 reader = PdfReader(io.BytesIO(raw_bytes))
-                docs = [
-                    Document(
-                        page_content=text,
-                        metadata={
-                            METADATA_FILENAME_KEY: filename,
-                            METADATA_PAGE_KEY: page_num,
-                            METADATA_FILE_HASH_KEY: file_hash,
-                        },
-                    )
-                    for page_num, page in enumerate(reader.pages, start=1)
-                    if (text := (page.extract_text() or "").strip())
-                ]
+                docs = []
+                for page_num, page in enumerate(reader.pages, start=1):
+                    text = (page.extract_text() or "").strip()
+                    if settings.ocr_enabled and len(text) < settings.ocr_min_page_chars:
+                        ocr_text = extract_text_from_pdf_page(
+                            page,
+                            filename=filename,
+                            page_num=page_num,
+                        )
+                        if ocr_text:
+                            text = ocr_text
+                    if text:
+                        docs.append(
+                            Document(
+                                page_content=text,
+                                metadata={
+                                    METADATA_FILENAME_KEY: filename,
+                                    METADATA_PAGE_KEY: page_num,
+                                    METADATA_FILE_HASH_KEY: file_hash,
+                                },
+                            )
+                        )
+            except AppError:
+                raise
             except Exception as exc:
                 raise InvalidUploadError(
                     f"Failed to read PDF '{filename}': {exc}"
@@ -189,11 +202,7 @@ class IndexService:
     @staticmethod
     def _parse_retry_delay(error_text: str) -> float | None:
         """Extract provider-suggested retry delay in seconds from a 429 error message."""
-        for pattern in _RETRY_DELAY_PATTERNS:
-            match = pattern.search(error_text)
-            if match:
-                return float(match.group(1))
-        return None
+        return parse_retry_delay(error_text)
 
     def _add_batch_with_retry(
         self,
@@ -210,18 +219,16 @@ class IndexService:
             except Exception as exc:
                 raw_err = str(exc)
                 err_str = raw_err.lower()
-                is_rate_limit = any(m in err_str for m in _RATE_LIMIT_MARKERS)
-                is_daily_quota = any(m in err_str for m in _DAILY_QUOTA_MARKERS)
+                is_rate_limit = is_rate_limit_error(raw_err)
+                is_daily_quota = is_daily_quota_error(raw_err)
 
                 if is_rate_limit and not is_daily_quota and attempt < self.max_embed_retries:
-                    suggested = self._parse_retry_delay(raw_err)
-                    if suggested is not None and self.retry_base_delay > 0:
-                        delay = min(suggested + 1.0, MAX_RETRY_DELAY_SECONDS)
-                    else:
-                        delay = min(
-                            self.retry_base_delay * (2**attempt),
-                            MAX_RETRY_DELAY_SECONDS,
-                        )
+                    delay = compute_retry_delay(
+                        raw_err,
+                        attempt,
+                        self.retry_base_delay,
+                        max_delay=MAX_RETRY_DELAY_SECONDS,
+                    )
                     index_log.log_rate_limit_retry(
                         filename,
                         attempt + 1,

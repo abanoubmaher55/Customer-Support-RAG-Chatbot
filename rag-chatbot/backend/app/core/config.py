@@ -38,6 +38,9 @@ class Settings:
     ]
     max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
     gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
+    gemini_ocr_model: str = os.getenv("GEMINI_OCR_MODEL", "") or gemini_chat_model
+    ocr_enabled: bool = os.getenv("OCR_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+    ocr_min_page_chars: int = int(os.getenv("OCR_MIN_PAGE_CHARS", "20"))
     chroma_persist_dir: str = _resolve_chroma_dir()
     analytics_db_path: str = _resolve_analytics_db()
     # Question embeddings for topic clustering (Gemini MRL truncation; 768 keeps the log small).
