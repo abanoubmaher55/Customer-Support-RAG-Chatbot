@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.models.schemas import AnalyticsResponse, DeleteDemoResponse
 from app.services import analytics_service, question_log
-from app.services.topic_clustering import warm_up
+from app.ml.topic_clustering import warm_up
 
 logger = logging.getLogger(__name__)
 

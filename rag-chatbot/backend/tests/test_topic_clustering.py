@@ -1,6 +1,6 @@
 import numpy as np
 
-from app.services.topic_clustering import (
+from app.ml.topic_clustering import (
     MIN_QUESTIONS,
     assign_to_topics,
     cluster_questions,

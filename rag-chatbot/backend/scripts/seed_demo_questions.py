@@ -17,6 +17,7 @@ import re
 import time
 import uuid
 
+from app.ml.embeddings import embed_for_clustering
 from app.services import analytics_service, question_log
 
 # theme: (phrasings, weight before last week, weight in last week, answer rate, cited files)
@@ -125,7 +126,7 @@ BATCH = 80
 def _embed_with_retry(texts: list[str], attempts: int = 4):
     for attempt in range(attempts):
         try:
-            return question_log.embed_for_clustering(texts)
+            return embed_for_clustering(texts)
         except Exception as exc:
             message = str(exc)
             if "PerDay" in message:

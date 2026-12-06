@@ -17,10 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from google import genai
-from google.genai import types
 
 from app.core.config import settings
+from app.ml import embeddings as ml_embeddings
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +168,7 @@ def ensure_embeddings(questions: list[LoggedQuestion]) -> list[LoggedQuestion]:
     for start in range(0, len(missing), EMBED_BATCH_SIZE):
         batch = missing[start : start + EMBED_BATCH_SIZE]
         try:
-            vectors = embed_for_clustering([q.question for q in batch])
+            vectors = ml_embeddings.embed_for_clustering([q.question for q in batch])
         except Exception:
             logger.exception("Embedding %d logged questions failed; they'll be retried next run.", len(batch))
             break
@@ -180,22 +179,6 @@ def ensure_embeddings(questions: list[LoggedQuestion]) -> list[LoggedQuestion]:
         q if q.embedding is not None or q.id not in computed else _with_embedding(q, computed[q.id])
         for q in questions
     ]
-
-
-def embed_for_clustering(texts: list[str]) -> np.ndarray:
-    """Gemini embeddings tuned for clustering, truncated (MRL) and re-normalised."""
-    client = genai.Client(api_key=settings.gemini_api_key or None)
-    response = client.models.embed_content(
-        model=settings.gemini_embedding_model,
-        contents=texts,
-        config=types.EmbedContentConfig(
-            task_type="CLUSTERING",
-            output_dimensionality=settings.question_embedding_dim,
-        ),
-    )
-    matrix = np.asarray([item.values for item in response.embeddings], dtype=np.float32)
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    return matrix / np.clip(norms, 1e-12, None)
 
 
 def _with_embedding(question: LoggedQuestion, vector: np.ndarray) -> LoggedQuestion:

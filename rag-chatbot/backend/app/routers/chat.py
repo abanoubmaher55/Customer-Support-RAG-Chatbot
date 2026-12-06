@@ -3,6 +3,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from app.logger import chat as chat_log
+from app.ml import embeddings as ml_embeddings
 from app.models.schemas import ChatRequest, ChatResponse, Source
 from app.services import question_log
 from app.services.chat_service import ChatService
@@ -21,7 +22,7 @@ def _log_question(
     embedding = None
     if not failed:
         try:
-            embedding = question_log.embed_for_clustering([message])[0]
+            embedding = ml_embeddings.embed_for_clustering([message])[0]
         except Exception as exc:  # embedded later, when analytics run
             chat_log.log_question_embed_failed(exc)
     try:

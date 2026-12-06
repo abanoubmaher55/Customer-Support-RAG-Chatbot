@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
-from app.services import analytics_service, question_log, topic_labels
+from app.ml import embeddings as ml_embeddings
+from app.ml import topic_labels
+from app.services import analytics_service, question_log
 
 DIM = 64
 THEMES = {
@@ -50,7 +52,7 @@ def fake_embed(texts: list[str]) -> np.ndarray:
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "analytics_db_path", str(tmp_path / "questions.sqlite3"))
-    monkeypatch.setattr(question_log, "embed_for_clustering", fake_embed)
+    monkeypatch.setattr(ml_embeddings, "embed_for_clustering", fake_embed)
     monkeypatch.setattr(topic_labels, "_ask_llm", lambda topics, texts: (_ for _ in ()).throw(RuntimeError("offline")))
     analytics_service.invalidate_cache()
     with TestClient(app) as test_client:

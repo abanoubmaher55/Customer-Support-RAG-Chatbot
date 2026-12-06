@@ -23,8 +23,8 @@ from app.models.schemas import (
 )
 from app.services import question_log
 from app.services.question_log import LoggedQuestion
-from app.services.topic_clustering import MIN_QUESTIONS, ClusteringResult, assign_to_topics, cluster_questions
-from app.services.topic_labels import label_topics
+from app.ml.topic_clustering import MIN_QUESTIONS, ClusteringResult, assign_to_topics, cluster_questions
+from app.ml.topic_labels import label_topics
 
 logger = logging.getLogger(__name__)
 

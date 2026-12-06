@@ -10,12 +10,12 @@ import logging
 import threading
 from collections import OrderedDict
 
-from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.services.topic_clustering import Topic
+from app.core.gemini import get_gemini_client
+from app.ml.topic_clustering import Topic
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def _ask_llm(topics: list[Topic], texts: list[str]) -> dict[int, str]:
         }
         for topic in topics
     ]
-    client = genai.Client(api_key=settings.gemini_api_key or None)
+    client = get_gemini_client()
     response = client.models.generate_content(
         model=settings.gemini_chat_model,
         contents=_PROMPT.format(topics=json.dumps(payload, ensure_ascii=False, indent=1)),
