@@ -27,7 +27,7 @@ from app.core.gemini import (
     parse_retry_delay,
 )
 from app.logger import index as index_log
-from app.services.ocr_service import extract_text_from_pdf_page
+from app.cv.ocr import extract_text_from_pdf_page
 from app.services.vectorstore import (
     METADATA_FILE_HASH_KEY,
     METADATA_FILENAME_KEY,
