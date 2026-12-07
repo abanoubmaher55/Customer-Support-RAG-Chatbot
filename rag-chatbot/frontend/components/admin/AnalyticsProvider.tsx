@@ -43,6 +43,8 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        // Session expired and couldn't refresh: the admin is being signed out, so show nothing.
+        if (error instanceof ApiError && error.status === 401) return;
         setData(buildSampleAnalytics(days));
         setSource("sample");
         setSampleReason(

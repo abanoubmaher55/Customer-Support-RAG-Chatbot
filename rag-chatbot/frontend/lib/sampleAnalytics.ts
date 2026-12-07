@@ -129,7 +129,7 @@ export function buildSampleAnalytics(days: number, now = new Date()): AnalyticsR
       filename,
       citations: Math.round(citations * sourceWeights[index]),
     })),
-    recent_questions: recent,
+    recent_questions: recent.map((item) => ({ ...item, conversation_id: null })),
     topic_clusters: sampleTopicClusters(days, random),
   };
 }

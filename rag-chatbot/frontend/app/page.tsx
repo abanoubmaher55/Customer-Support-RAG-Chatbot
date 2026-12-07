@@ -1,5 +1,5 @@
-import { ChatPanel } from "../components/ChatPanel";
+import { Landing } from "../components/Landing";
 
 export default function HomePage() {
-  return <ChatPanel />;
+  return <Landing />;
 }

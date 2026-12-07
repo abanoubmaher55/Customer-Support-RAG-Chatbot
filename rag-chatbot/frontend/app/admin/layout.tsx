@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { AdminShell } from "../../components/admin/AdminShell";
-import { AnalyticsProvider } from "../../components/admin/AnalyticsProvider";
-import { KnowledgeProvider } from "../../components/admin/KnowledgeProvider";
+import { AdminArea } from "../../components/admin/AdminArea";
+import { AdminAuthProvider } from "../../components/admin/AdminAuthProvider";
 
 export const metadata: Metadata = {
   title: "Gradient X · Mission control",
@@ -11,10 +10,8 @@ export const metadata: Metadata = {
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
-    <AnalyticsProvider>
-      <KnowledgeProvider>
-        <AdminShell>{children}</AdminShell>
-      </KnowledgeProvider>
-    </AnalyticsProvider>
+    <AdminAuthProvider>
+      <AdminArea>{children}</AdminArea>
+    </AdminAuthProvider>
   );
 }
