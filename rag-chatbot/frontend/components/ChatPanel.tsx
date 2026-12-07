@@ -2,6 +2,7 @@
 
 import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, sendChat } from "../lib/api";
+import { COMPANY_ID } from "../lib/config";
 import {
   loadConversations,
   saveConversations,
@@ -123,7 +124,7 @@ export function ChatPanel() {
 
     try {
       // The conversation id is the session id, so follow-ups share context.
-      const response = await sendChat({ message: question, session_id: conversationId }, controller.signal);
+      const response = await sendChat({ message: question, session_id: conversationId, company_id: COMPANY_ID }, controller.signal);
       appendMessage(conversationId, {
         id: newId(),
         role: "assistant",

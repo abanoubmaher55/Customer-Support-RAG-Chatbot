@@ -38,6 +38,10 @@ class Settings:
     ]
     max_file_size_bytes: int = int(os.getenv("MAX_FILE_SIZE_BYTES", str(10 * 1024 * 1024)))
     gemini_chat_model: str = os.getenv("GEMINI_CHAT_MODEL", "gemini-4-hydrogen")
+    chat_top_k: int = int(os.getenv("CHAT_TOP_K", "5"))
+    chat_min_relevance_score: float = float(os.getenv("CHAT_MIN_RELEVANCE_SCORE", "0.35"))
+    chat_max_history_turns: int = int(os.getenv("CHAT_MAX_HISTORY_TURNS", "6"))
+    chat_max_sessions: int = int(os.getenv("CHAT_MAX_SESSIONS", "1000"))
     gemini_ocr_model: str = os.getenv("GEMINI_OCR_MODEL", "") or gemini_chat_model
     ocr_enabled: bool = os.getenv("OCR_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
     ocr_min_page_chars: int = int(os.getenv("OCR_MIN_PAGE_CHARS", "20"))

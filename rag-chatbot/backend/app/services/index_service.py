@@ -30,6 +30,7 @@ from app.logger import index as index_log
 from app.cv.ocr import extract_text_from_pdf_page
 from app.services.vectorstore import (
     METADATA_FILE_HASH_KEY,
+    METADATA_COMPANY_ID_KEY,
     METADATA_FILENAME_KEY,
     METADATA_PAGE_KEY,
     get_vectorstore,
@@ -124,7 +125,7 @@ class IndexService:
 
     @staticmethod
     def _load_documents(
-        filename: str, raw_bytes: bytes, file_hash: str
+        filename: str, raw_bytes: bytes, file_hash: str, company_id: str
     ) -> list[Document]:
         if not raw_bytes:
             raise InvalidUploadError(f"Uploaded file '{filename}' is empty.")
@@ -163,6 +164,7 @@ class IndexService:
                                     METADATA_FILENAME_KEY: filename,
                                     METADATA_PAGE_KEY: page_num,
                                     METADATA_FILE_HASH_KEY: file_hash,
+                                    METADATA_COMPANY_ID_KEY: company_id,
                                 },
                             )
                         )
@@ -187,6 +189,7 @@ class IndexService:
                         metadata={
                             METADATA_FILENAME_KEY: filename,
                             METADATA_FILE_HASH_KEY: file_hash,
+                            METADATA_COMPANY_ID_KEY: company_id,
                         },
                     )
                 ]
@@ -257,7 +260,9 @@ class IndexService:
         except Exception:
             index_log.log_rollback_failed(filename, len(chunk_ids))
 
-    def index_files(self, files: list[tuple[str, bytes]]) -> tuple[int, list[str]]:
+    def index_files(
+        self, files: list[tuple[str, bytes]], company_id: str
+    ) -> tuple[int, list[str]]:
         """Parse, chunk, embed, and store uploaded files.
 
         Args:
@@ -268,6 +273,9 @@ class IndexService:
         """
         if not files:
             raise InvalidUploadError("No files provided.")
+        company_id = company_id.strip() if company_id else ""
+        if not company_id:
+            raise InvalidUploadError("company_id is required for indexing.")
 
         try:
             vectorstore = get_vectorstore()
@@ -284,7 +292,12 @@ class IndexService:
             file_hash = self._compute_hash(raw_bytes)
             try:
                 existing = vectorstore.get(
-                    where={METADATA_FILENAME_KEY: filename},
+                    where={
+                        "$and": [
+                            {METADATA_FILENAME_KEY: filename},
+                            {METADATA_COMPANY_ID_KEY: company_id},
+                        ]
+                    },
                     include=["metadatas"],
                 )
             except Exception as exc:
@@ -303,7 +316,7 @@ class IndexService:
                 continue
 
             index_log.log_loading_file(filename)
-            docs = self._load_documents(filename, raw_bytes, file_hash)
+            docs = self._load_documents(filename, raw_bytes, file_hash, company_id)
 
             index_log.log_chunking_file(filename)
             chunks = self.splitter.split_documents(docs)
@@ -334,10 +347,15 @@ class IndexService:
 
         return indexed_count, indexed_filenames
 
-    def get_collection_stats(self) -> dict[str, int]:
-        """Return {'total_documents': int, 'total_chunks': int} for the shared collection."""
+    def get_collection_stats(self, company_id: str) -> dict[str, int]:
+        """Return document/chunk counts scoped to one company."""
+        company_id = company_id.strip() if company_id else ""
+        if not company_id:
+            raise InvalidUploadError("company_id is required.")
         try:
-            data = get_vectorstore().get(include=["metadatas"])
+            data = get_vectorstore().get(
+                where={METADATA_COMPANY_ID_KEY: company_id}, include=["metadatas"]
+            )
         except Exception as exc:
             raise StorageError(f"Failed to retrieve index statistics: {exc}") from exc
 
@@ -355,10 +373,15 @@ class IndexService:
             "total_chunks": len(ids),
         }
 
-    def list_documents(self) -> list[dict]:
-        """Return one entry per indexed file: {'filename', 'chunks', 'pages'}, sorted by filename."""
+    def list_documents(self, company_id: str) -> list[dict]:
+        """List indexed files belonging to one company only."""
+        company_id = company_id.strip() if company_id else ""
+        if not company_id:
+            raise InvalidUploadError("company_id is required.")
         try:
-            metadatas = get_vectorstore().get(include=["metadatas"]).get("metadatas") or []
+            metadatas = get_vectorstore().get(
+                where={METADATA_COMPANY_ID_KEY: company_id}, include=["metadatas"]
+            ).get("metadatas") or []
         except Exception as exc:
             raise StorageError(f"Failed to list indexed documents: {exc}") from exc
 
@@ -382,12 +405,18 @@ class IndexService:
             for filename in sorted(chunk_counts, key=str.lower)
         ]
 
-    def delete_document(self, filename: str) -> int:
-        """Delete every chunk of one file and return how many were deleted."""
+    def delete_document(self, filename: str, company_id: str) -> int:
+        """Delete a file only within the specified company."""
+        company_id = company_id.strip() if company_id else ""
+        if not company_id:
+            raise InvalidUploadError("company_id is required.")
         try:
             vectorstore = get_vectorstore()
             ids = (
-                vectorstore.get(where={METADATA_FILENAME_KEY: filename}, include=[]).get("ids")
+                vectorstore.get(
+                    where={"$and": [{METADATA_FILENAME_KEY: filename}, {METADATA_COMPANY_ID_KEY: company_id}]},
+                    include=[],
+                ).get("ids")
                 or []
             )
         except Exception as exc:
@@ -404,11 +433,16 @@ class IndexService:
         index_log.log_deleted_document_chunks(filename, len(ids))
         return len(ids)
 
-    def clear_index(self) -> int:
-        """Delete all indexed chunks and return the number of deleted chunks."""
+    def clear_index(self, company_id: str) -> int:
+        """Delete all indexed chunks belonging to one company only."""
+        company_id = company_id.strip() if company_id else ""
+        if not company_id:
+            raise InvalidUploadError("company_id is required.")
         try:
             vectorstore = get_vectorstore()
-            ids = vectorstore.get(include=[]).get("ids") or []
+            ids = vectorstore.get(
+                where={METADATA_COMPANY_ID_KEY: company_id}, include=[]
+            ).get("ids") or []
             if ids:
                 vectorstore.delete(ids=ids)
                 index_log.log_cleared_index_chunks(len(ids))

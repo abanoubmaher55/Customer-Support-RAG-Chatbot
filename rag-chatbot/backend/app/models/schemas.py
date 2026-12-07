@@ -7,6 +7,7 @@ class ChatRequest(BaseModel):
             "example": {
                 "message": "How can I return a product?",
                 "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                "company_id": "demo-company",
             }
         }
     )
@@ -17,6 +18,7 @@ class ChatRequest(BaseModel):
         max_length=4000,
         description="User question for the RAG chatbot.",
     )
+    company_id: str = Field(..., min_length=1, max_length=128, description="Temporary tenant identifier; replace with authenticated company context.")
     session_id: str | None = Field(
         default=None,
         max_length=128,
@@ -29,6 +31,14 @@ class ChatRequest(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Message must not be empty or whitespace-only.")
+        return cleaned
+
+    @field_validator("company_id")
+    @classmethod
+    def validate_company_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("company_id must not be empty.")
         return cleaned
 
     @field_validator("session_id")

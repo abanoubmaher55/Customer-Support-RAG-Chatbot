@@ -1,4 +1,4 @@
-import { API_URL } from "./config";
+import { API_URL, COMPANY_ID } from "./config";
 import type {
   AnalyticsResponse,
   ChatRequest,
@@ -60,6 +60,7 @@ export function sendChat(body: ChatRequest, signal?: AbortSignal): Promise<ChatR
 
 export function indexDocuments(files: File[]): Promise<IndexResponse> {
   const form = new FormData();
+  form.append("company_id", COMPANY_ID);
   for (const file of files) {
     form.append("files", file);
   }
@@ -67,21 +68,21 @@ export function indexDocuments(files: File[]): Promise<IndexResponse> {
 }
 
 export function getIndexStatus(signal?: AbortSignal): Promise<IndexStatusResponse> {
-  return request<IndexStatusResponse>("/index/status", { signal });
+  return request<IndexStatusResponse>(`/index/status?company_id=${encodeURIComponent(COMPANY_ID)}`, { signal });
 }
 
 export function listDocuments(signal?: AbortSignal): Promise<IndexDocumentsResponse> {
-  return request<IndexDocumentsResponse>("/index/documents", { signal });
+  return request<IndexDocumentsResponse>(`/index/documents?company_id=${encodeURIComponent(COMPANY_ID)}`, { signal });
 }
 
 export function deleteDocument(filename: string): Promise<DeleteDocumentResponse> {
-  return request<DeleteDocumentResponse>(`/index/documents/${encodeURIComponent(filename)}`, {
+  return request<DeleteDocumentResponse>(`/index/documents/${encodeURIComponent(filename)}?company_id=${encodeURIComponent(COMPANY_ID)}`, {
     method: "DELETE",
   });
 }
 
 export function clearIndex(): Promise<DeleteIndexResponse> {
-  return request<DeleteIndexResponse>("/index", { method: "DELETE" });
+  return request<DeleteIndexResponse>(`/index?company_id=${encodeURIComponent(COMPANY_ID)}`, { method: "DELETE" });
 }
 
 export function getAnalytics(days: number, signal?: AbortSignal): Promise<AnalyticsResponse> {

@@ -21,13 +21,6 @@ def log_chat_received(session_id: str | None, message_len: int) -> None:
     )
 
 
-def log_chat_mock_fallback(session_id: str | None) -> None:
-    logger.warning(
-        "ChatService.ask is not implemented yet; returning mock response | session_id=%s",
-        session_id,
-    )
-
-
 def log_chat_invalid_request(exc: Exception) -> None:
     logger.warning("Invalid chat request: %s", exc)
 

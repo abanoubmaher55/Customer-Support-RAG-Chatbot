@@ -1,6 +1,7 @@
 import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.logger import chat as chat_log
 from app.ml import embeddings as ml_embeddings
@@ -43,23 +44,6 @@ def get_chat_service() -> ChatService:
     return ChatService()
 
 
-def _build_mock_chat_response(request: ChatRequest) -> ChatResponse:
-    return ChatResponse(
-        answer=(
-            f"[Mock Response] Received your question: '{request.message}'. "
-            "ChatService is not implemented yet; this mock response will be "
-            "replaced automatically once Person 2 completes the RAG pipeline."
-        ),
-        sources=[
-            Source(
-                filename="policy.pdf",
-                page=2,
-                snippet="Mock excerpt: Eligible products can be returned within 14 days of delivery.",
-            )
-        ],
-    )
-
-
 @router.post(
     "",
     response_model=ChatResponse,
@@ -75,13 +59,12 @@ async def chat(
     chat_log.log_chat_received(request.session_id, len(request.message))
 
     try:
-        response = chat_service.ask(
+        response = await run_in_threadpool(
+            chat_service.ask,
             message=request.message,
             session_id=request.session_id,
+            company_id=request.company_id,
         )
-    except NotImplementedError:
-        chat_log.log_chat_mock_fallback(request.session_id)
-        response = _build_mock_chat_response(request)
     except HTTPException:
         raise
     except ValueError as exc:

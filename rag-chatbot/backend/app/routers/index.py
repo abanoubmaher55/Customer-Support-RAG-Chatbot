@@ -1,7 +1,7 @@
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
@@ -35,6 +35,7 @@ async def upload_documents(
         ...,
         description="One or more PDF, TXT, or MD files to index into the knowledge base.",
     ),
+    company_id: str = Form(..., min_length=1, max_length=128, description="Temporary tenant identifier; replace with authenticated company context."),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexResponse:
     start_time = time.perf_counter()
@@ -91,7 +92,7 @@ async def upload_documents(
 
     try:
         indexed_count, indexed_filenames = await run_in_threadpool(
-            index_service.index_files, parsed_files
+            index_service.index_files, parsed_files, company_id
         )
     except (HTTPException, AppError):
         raise
@@ -124,12 +125,13 @@ async def upload_documents(
     summary="Get current knowledge base index statistics",
 )
 async def get_index_status(
+    company_id: str = Query(..., min_length=1, max_length=128),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexStatusResponse:
     index_log.log_status_received()
 
     try:
-        stats = await run_in_threadpool(index_service.get_collection_stats)
+        stats = await run_in_threadpool(index_service.get_collection_stats, company_id)
         total_documents = int(stats.get("total_documents", 0))
         total_chunks = int(stats.get("total_chunks", 0))
     except (HTTPException, AppError):
@@ -155,12 +157,13 @@ async def get_index_status(
     summary="List indexed documents with their chunk counts",
 )
 async def list_documents(
+    company_id: str = Query(..., min_length=1, max_length=128),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexDocumentsResponse:
     index_log.log_list_documents_received()
 
     try:
-        documents = await run_in_threadpool(index_service.list_documents)
+        documents = await run_in_threadpool(index_service.list_documents, company_id)
     except (HTTPException, AppError):
         raise
     except Exception as exc:
@@ -182,12 +185,13 @@ async def list_documents(
 )
 async def delete_document(
     filename: str,
+    company_id: str = Query(..., min_length=1, max_length=128),
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteDocumentResponse:
     index_log.log_delete_document_received(filename)
 
     try:
-        deleted_chunks = await run_in_threadpool(index_service.delete_document, filename)
+        deleted_chunks = await run_in_threadpool(index_service.delete_document, filename, company_id)
     except (HTTPException, AppError):
         raise
     except Exception as exc:
@@ -208,12 +212,13 @@ async def delete_document(
     summary="Clear all indexed documents and chunks",
 )
 async def clear_index(
+    company_id: str = Query(..., min_length=1, max_length=128),
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteIndexResponse:
     index_log.log_clear_index_received()
 
     try:
-        deleted_chunks = await run_in_threadpool(index_service.clear_index)
+        deleted_chunks = await run_in_threadpool(index_service.clear_index, company_id)
     except (HTTPException, AppError):
         raise
     except Exception as exc:

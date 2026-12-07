@@ -1,5 +1,6 @@
 export type ChatRequest = {
   message: string;
+  company_id: string;
   session_id?: string | null;
 };
 
