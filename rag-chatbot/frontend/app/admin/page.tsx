@@ -114,7 +114,7 @@ function Activity({ data, loading, days }: { data: AnalyticsResponse; loading: b
         </Link>
       </Card>
 
-      <Card title="Recent questions" subtitle="Latest activity" className="col-span-full min-[900px]:col-span-3" delay={340} dimmed={loading}>
+      <Card title="Recent questions" subtitle="Latest activity · open one to read its conversation" className="col-span-full min-[900px]:col-span-3" delay={340} dimmed={loading}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-sm">
             <thead>
@@ -132,7 +132,19 @@ function Activity({ data, loading, days }: { data: AnalyticsResponse; loading: b
                   className="animate-fade-in border-b border-line/60 transition-colors last:border-0 hover:bg-surface-2"
                   style={{ animationDelay: `${400 + index * 40}ms` }}
                 >
-                  <td className="max-w-0 truncate py-2.5 pr-4 text-ink">{item.question}</td>
+                  <td className="max-w-0 truncate py-2.5 pr-4 text-ink">
+                    {item.conversation_id ? (
+                      <Link
+                        href={`/admin/conversations?id=${encodeURIComponent(item.conversation_id)}`}
+                        title="Open the full conversation"
+                        className="underline-offset-4 hover:text-accent-text hover:underline"
+                      >
+                        {item.question}
+                      </Link>
+                    ) : (
+                      item.question
+                    )}
+                  </td>
                   <td className="py-2.5 pr-4">
                     {item.answered ? (
                       <StatusBadge status="good" label="Answered" />

@@ -1,6 +1,11 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8000";
 
-// Temporary tenant selector for the demo UI. Replace with the authenticated user's
-// company ID once the team adds login; never trust a client-supplied ID in production.
-export const COMPANY_ID = process.env.NEXT_PUBLIC_COMPANY_ID?.trim() || "demo-company";
+/** Where customers open a company's chat; admins copy links that start here. */
+export const CLIENT_APP_URL =
+  process.env.NEXT_PUBLIC_CLIENT_APP_URL?.replace(/\/+$/, "") || "http://localhost:3000";
+
+/** The customer chat link for a company, e.g. http://localhost:3000/c/acme */
+export function chatLinkFor(slug: string) {
+  return `${CLIENT_APP_URL}/c/${slug}`;
+}

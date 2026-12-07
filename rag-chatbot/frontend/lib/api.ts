@@ -1,92 +1,186 @@
-import { API_URL, COMPANY_ID } from "./config";
+import { adminAuth } from "./adminAuth";
+import { jsonBody, request } from "./http";
 import type {
+  AdminCompanyInfo,
+  AdminConversationDetail,
+  AdminConversationListResponse,
   AnalyticsResponse,
+  AuthMeResponse,
+  AuthUser,
   ChatRequest,
   ChatResponse,
+  CompanyAdminCreateRequest,
+  CompanyAdminListResponse,
+  CompanyAdminUpdateRequest,
+  CompanyCreateRequest,
+  CompanyDetail,
+  CompanyListResponse,
+  CompanyPublic,
+  CompanyUpdateRequest,
+  ConversationDetail,
+  ConversationListResponse,
+  DeleteConversationResponse,
+  DeleteDemoResponse,
   DeleteDocumentResponse,
   DeleteIndexResponse,
+  Feedback,
   IndexDocumentsResponse,
   IndexResponse,
   IndexStatusResponse,
+  LoginRequest,
+  LogoutResponse,
+  MessageResponse,
+  TokenResponse,
 } from "./types";
+import { visitorAuth } from "./visitorAuth";
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number | null,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
+export { ApiError, createVisitorSession, refreshTokens } from "./http";
+
+/* ---------------------------------------------------------------- Admin & Super Admin auth */
+
+export function login(body: LoginRequest): Promise<TokenResponse> {
+  return request<TokenResponse>("/auth/login", jsonBody(body, { method: "POST" }));
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, init);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw error;
-    }
-    throw new ApiError("Can't reach the server. Check that the backend is running.", null);
-  }
-
-  if (!response.ok) {
-    throw new ApiError(await readErrorDetail(response), response.status);
-  }
-  return (await response.json()) as T;
+export function logout(refreshToken: string): Promise<LogoutResponse> {
+  return request<LogoutResponse>("/auth/logout", jsonBody({ refresh_token: refreshToken }, { method: "POST" }));
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") {
-      return body.detail;
-    }
-  } catch {
-    // Non-JSON error body: fall through to the status text.
-  }
-  return `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""}).`;
+export function getMe(signal?: AbortSignal): Promise<AuthMeResponse> {
+  return request<AuthMeResponse>("/auth/me", { signal }, adminAuth);
 }
 
-export function sendChat(body: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
-  return request<ChatResponse>("/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+/* ---------------------------------------------------------------- Customer chat (visitor token) */
+
+function companyPath(slug: string) {
+  return `/c/${encodeURIComponent(slug)}`;
 }
+
+/** 404 when the company does not exist or is inactive. */
+export function getCompanyPublic(slug: string, signal?: AbortSignal): Promise<CompanyPublic> {
+  return request<CompanyPublic>(`${companyPath(slug)}/public`, { signal });
+}
+
+export function sendChat(slug: string, body: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
+  return request<ChatResponse>(`${companyPath(slug)}/chat`, jsonBody(body, { method: "POST", signal }), visitorAuth(slug));
+}
+
+export function listConversations(slug: string, signal?: AbortSignal): Promise<ConversationListResponse> {
+  return request<ConversationListResponse>(`${companyPath(slug)}/conversations`, { signal }, visitorAuth(slug));
+}
+
+export function getConversation(slug: string, conversationId: string, signal?: AbortSignal): Promise<ConversationDetail> {
+  return request<ConversationDetail>(
+    `${companyPath(slug)}/conversations/${encodeURIComponent(conversationId)}`,
+    { signal },
+    visitorAuth(slug),
+  );
+}
+
+export function deleteConversation(slug: string, conversationId: string): Promise<DeleteConversationResponse> {
+  return request<DeleteConversationResponse>(
+    `${companyPath(slug)}/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+    visitorAuth(slug),
+  );
+}
+
+export function setMessageFeedback(slug: string, messageId: string, feedback: Feedback | null): Promise<MessageResponse> {
+  return request<MessageResponse>(
+    `${companyPath(slug)}/messages/${encodeURIComponent(messageId)}/feedback`,
+    jsonBody({ feedback }, { method: "PATCH" }),
+    visitorAuth(slug),
+  );
+}
+
+/* ---------------------------------------------------------------- Knowledge base (company admin) */
 
 export function indexDocuments(files: File[]): Promise<IndexResponse> {
   const form = new FormData();
-  form.append("company_id", COMPANY_ID);
   for (const file of files) {
     form.append("files", file);
   }
-  return request<IndexResponse>("/index/upload", { method: "POST", body: form });
+  return request<IndexResponse>("/index/upload", { method: "POST", body: form }, adminAuth);
 }
 
 export function getIndexStatus(signal?: AbortSignal): Promise<IndexStatusResponse> {
-  return request<IndexStatusResponse>(`/index/status?company_id=${encodeURIComponent(COMPANY_ID)}`, { signal });
+  return request<IndexStatusResponse>("/index/status", { signal }, adminAuth);
 }
 
 export function listDocuments(signal?: AbortSignal): Promise<IndexDocumentsResponse> {
-  return request<IndexDocumentsResponse>(`/index/documents?company_id=${encodeURIComponent(COMPANY_ID)}`, { signal });
+  return request<IndexDocumentsResponse>("/index/documents", { signal }, adminAuth);
 }
 
 export function deleteDocument(filename: string): Promise<DeleteDocumentResponse> {
-  return request<DeleteDocumentResponse>(`/index/documents/${encodeURIComponent(filename)}?company_id=${encodeURIComponent(COMPANY_ID)}`, {
-    method: "DELETE",
-  });
+  return request<DeleteDocumentResponse>(`/index/documents/${encodeURIComponent(filename)}`, { method: "DELETE" }, adminAuth);
 }
 
 export function clearIndex(): Promise<DeleteIndexResponse> {
-  return request<DeleteIndexResponse>(`/index?company_id=${encodeURIComponent(COMPANY_ID)}`, { method: "DELETE" });
+  return request<DeleteIndexResponse>("/index", { method: "DELETE" }, adminAuth);
+}
+
+/* ---------------------------------------------------------------- Company admin */
+
+export function getAdminCompany(signal?: AbortSignal): Promise<AdminCompanyInfo> {
+  return request<AdminCompanyInfo>("/admin/company", { signal }, adminAuth);
 }
 
 export function getAnalytics(days: number, signal?: AbortSignal): Promise<AnalyticsResponse> {
   // getTimezoneOffset lets the backend bucket days and hours in the viewer's local time.
   const tz = new Date().getTimezoneOffset();
-  return request<AnalyticsResponse>(`/admin/analytics?days=${days}&tz_offset_minutes=${tz}`, { signal });
+  return request<AnalyticsResponse>(`/admin/analytics?days=${days}&tz_offset_minutes=${tz}`, { signal }, adminAuth);
+}
+
+export function deleteDemoQuestions(): Promise<DeleteDemoResponse> {
+  return request<DeleteDemoResponse>("/admin/analytics/demo-questions", { method: "DELETE" }, adminAuth);
+}
+
+export function listAdminConversations(
+  params: { page?: number; limit?: number; search?: string } = {},
+  signal?: AbortSignal,
+): Promise<AdminConversationListResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.search?.trim()) query.set("search", params.search.trim());
+  const suffix = query.size ? `?${query}` : "";
+  return request<AdminConversationListResponse>(`/admin/conversations${suffix}`, { signal }, adminAuth);
+}
+
+export function getAdminConversation(conversationId: string, signal?: AbortSignal): Promise<AdminConversationDetail> {
+  return request<AdminConversationDetail>(`/admin/conversations/${encodeURIComponent(conversationId)}`, { signal }, adminAuth);
+}
+
+/* ---------------------------------------------------------------- Super admin */
+
+export function listCompanies(signal?: AbortSignal): Promise<CompanyListResponse> {
+  return request<CompanyListResponse>("/super-admin/companies", { signal }, adminAuth);
+}
+
+export function createCompany(body: CompanyCreateRequest): Promise<CompanyDetail> {
+  return request<CompanyDetail>("/super-admin/companies", jsonBody(body, { method: "POST" }), adminAuth);
+}
+
+export function updateCompany(companyId: string, body: CompanyUpdateRequest): Promise<CompanyDetail> {
+  return request<CompanyDetail>(
+    `/super-admin/companies/${encodeURIComponent(companyId)}`,
+    jsonBody(body, { method: "PATCH" }),
+    adminAuth,
+  );
+}
+
+export function listCompanyAdmins(companyId: string, signal?: AbortSignal): Promise<CompanyAdminListResponse> {
+  return request<CompanyAdminListResponse>(`/super-admin/companies/${encodeURIComponent(companyId)}/admins`, { signal }, adminAuth);
+}
+
+export function createCompanyAdmin(companyId: string, body: CompanyAdminCreateRequest): Promise<AuthUser> {
+  return request<AuthUser>(
+    `/super-admin/companies/${encodeURIComponent(companyId)}/admins`,
+    jsonBody(body, { method: "POST" }),
+    adminAuth,
+  );
+}
+
+export function updateCompanyAdmin(userId: string, body: CompanyAdminUpdateRequest): Promise<AuthUser> {
+  return request<AuthUser>(`/super-admin/admins/${encodeURIComponent(userId)}`, jsonBody(body, { method: "PATCH" }), adminAuth);
 }

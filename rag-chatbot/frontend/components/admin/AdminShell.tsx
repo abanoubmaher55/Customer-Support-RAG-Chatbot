@@ -4,24 +4,32 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { Lockup } from "../Logo";
+import { chatLinkFor } from "../../lib/config";
 import { ThemeToggle } from "../ThemeToggle";
+import { useAdminAuth } from "./AdminAuthProvider";
+import { CopyLinkButton } from "./CopyLinkButton";
 import { RANGE_OPTIONS, useAnalytics } from "./AnalyticsProvider";
 
 const NAV = [
   { href: "/admin", label: "Overview", title: "Overview", description: "Activity and knowledge at a glance", ranged: true },
   { href: "/admin/analytics", label: "Questions", title: "Question analysis", description: "What customers ask, and what we miss", ranged: true },
   { href: "/admin/knowledge", label: "Knowledge", title: "Knowledge base", description: "The documents Gradient X answers from", ranged: false },
+  { href: "/admin/conversations", label: "Conversations", title: "Customer conversations", description: "Browse full support threads for your company", ranged: false },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const active = NAV.find((item) => item.href === pathname) ?? NAV[0];
+  const auth = useAdminAuth();
+  // RoleGate renders the shell only for a signed-in company admin.
+  const company = auth.status === "signed-in" ? auth.company : null;
+  const adminName = auth.status === "signed-in" ? auth.user.full_name : "";
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink">
       <header className="flex shrink-0 animate-fade-in flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-7 md:py-4">
-        <Link href="/admin" className="rounded-xl" aria-label="Gradient X Mission control, overview">
-          <Lockup section="Mission control" markSize={32} />
+        <Link href="/admin" className="min-w-0 rounded-xl" aria-label={`${company?.name ?? "Mission control"}, overview`}>
+          <Lockup section={company?.name ?? "Mission control"} markSize={32} />
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <nav className="flex gap-2" aria-label="Admin sections">
@@ -43,6 +51,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
+          {company ? <CopyLinkButton url={chatLinkFor(company.slug)} /> : null}
+          <span className="hidden max-w-40 truncate pl-1 text-[13px] text-ink-2 xl:inline" title={auth.status === "signed-in" ? auth.user.email : undefined}>
+            {adminName}
+          </span>
+          <button
+            type="button"
+            onClick={() => void auth.logout()}
+            className="inline-flex h-10 items-center rounded-full border border-line px-4 text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+          >
+            Sign out
+          </button>
           <ThemeToggle />
         </div>
       </header>

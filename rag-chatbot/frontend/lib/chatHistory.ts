@@ -1,4 +1,4 @@
-import type { Source } from "./types";
+import type { ConversationSummary, MessageResponse, Source } from "./types";
 
 export type ChatRole = "user" | "assistant";
 
@@ -7,15 +7,15 @@ export type ChatMessage = {
   role: ChatRole;
   content: string;
   sources?: Source[];
+  /** A failed request shown in the thread; never stored on the server. */
   isError?: boolean;
-  /** The reader's Helpful / Not quite choice on an answer, kept with the chat. */
+  /** The reader's Helpful / Not quite choice on an answer. */
   feedback?: "up" | "down";
 };
 
 /*
- * Previous chats live in this browser's localStorage. The backend has no
- * history endpoint; each conversation's id doubles as the session_id sent
- * with POST /chat, so a server-side history can be keyed the same way later.
+ * Conversations live in PostgreSQL, per visitor. The sidebar loads the
+ * summaries; a conversation's messages load when it is first opened.
  */
 
 export type Conversation = {
@@ -26,35 +26,32 @@ export type Conversation = {
   /** epoch ms */
   updatedAt: number;
   messages: ChatMessage[];
+  /** false until the server has it: a first question still waiting for its answer, or one that failed. */
+  saved: boolean;
+  /** true once `messages` holds the full thread from the server. */
+  loaded: boolean;
 };
 
-const STORAGE_KEY = "rag-chat-history-v1";
-const MAX_CONVERSATIONS = 50;
-
-export function loadConversations(): Conversation[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(isConversation)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  } catch {
-    return [];
-  }
+export function fromSummary(summary: ConversationSummary): Conversation {
+  return {
+    id: summary.id,
+    title: summary.title,
+    createdAt: Date.parse(summary.created_at),
+    updatedAt: Date.parse(summary.updated_at),
+    messages: [],
+    saved: true,
+    loaded: false,
+  };
 }
 
-export function saveConversations(conversations: Conversation[]) {
-  try {
-    const kept = [...conversations]
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_CONVERSATIONS);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
-  } catch {
-    // Storage full or blocked (private mode): history just isn't persisted.
-  }
+export function fromMessage(message: MessageResponse): ChatMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    sources: message.sources,
+    feedback: message.feedback ?? undefined,
+  };
 }
 
 export function titleFrom(question: string) {
@@ -80,16 +77,4 @@ export function groupConversations(conversations: Conversation[], now = new Date
     buckets[index].items.push(conversation);
   }
   return buckets.filter((bucket) => bucket.items.length > 0);
-}
-
-function isConversation(value: unknown): value is Conversation {
-  if (!value || typeof value !== "object") return false;
-  const c = value as Partial<Conversation>;
-  return (
-    typeof c.id === "string" &&
-    typeof c.title === "string" &&
-    typeof c.createdAt === "number" &&
-    typeof c.updatedAt === "number" &&
-    Array.isArray(c.messages)
-  );
 }

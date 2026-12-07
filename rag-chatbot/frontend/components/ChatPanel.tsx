@@ -1,20 +1,20 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, sendChat } from "../lib/api";
-import { COMPANY_ID } from "../lib/config";
+import { Fragment, FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  loadConversations,
-  saveConversations,
-  titleFrom,
-  type ChatMessage,
-  type Conversation,
-} from "../lib/chatHistory";
+  ApiError,
+  deleteConversation as deleteConversationRequest,
+  getConversation,
+  listConversations,
+  sendChat,
+  setMessageFeedback,
+} from "../lib/api";
+import { fromMessage, fromSummary, titleFrom, type ChatMessage, type Conversation } from "../lib/chatHistory";
+import type { CompanyPublic } from "../lib/types";
 import { usePresence } from "../lib/usePresence";
-import { ChatSidebar, PanelIcon } from "./ChatSidebar";
+import { ChatSidebar, PanelIcon, type HistoryStatus } from "./ChatSidebar";
 import { ListExchange, MapExchange, type ExchangeData } from "./chat/Exchange";
-import { KnowledgeDialog } from "./KnowledgeDialog";
-import { LogoMark, Lockup } from "./Logo";
+import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
 const SUGGESTIONS = ["Where's my order?", "Return policy", "Talk to a person"];
@@ -28,6 +28,10 @@ function newId() {
     return crypto.randomUUID();
   }
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof ApiError ? error.message : fallback;
 }
 
 /** Pairs each question with the answer that follows it. */
@@ -45,42 +49,76 @@ function toExchanges(messages: ChatMessage[], waiting: boolean): ExchangeData[] 
   return exchanges;
 }
 
-export function ChatPanel() {
+/**
+ * The customer chat for one company. The visitor session must exist before
+ * this mounts; every request below authenticates with it.
+ */
+export function ChatPanel({ company }: { company: CompanyPublic }) {
+  const slug = company.slug;
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState<HistoryStatus>("loading");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [layout, setLayout] = useState<Layout>("map");
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawer = usePresence(drawerOpen, 200);
   const endRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<{ id: string; controller: AbortController } | null>(null);
+  const openRef = useRef<AbortController | null>(null);
 
-  // localStorage only exists in the browser, so history loads after mount.
   useEffect(() => {
-    setConversations(loadConversations());
+    document.title = `${company.name} · Support`;
+  }, [company.name]);
+
+  useEffect(() => {
     try {
       if (localStorage.getItem(LAYOUT_KEY) === "list") setLayout("list");
     } catch {
       // Storage blocked: keep the default layout.
     }
-    setLoaded(true);
   }, []);
 
+  // Previous chats come from the server. A chat started before they arrive is kept.
   useEffect(() => {
-    if (loaded) saveConversations(conversations);
-  }, [conversations, loaded]);
+    const controller = new AbortController();
+    setHistoryStatus("loading");
+    listConversations(slug, controller.signal)
+      .then((response) => {
+        // An answer that failed can leave an empty conversation behind on the server: skip those.
+        const fromServer = response.conversations.filter((summary) => summary.message_count > 0).map(fromSummary);
+        setConversations((current) => {
+          const known = new Set(current.map((conversation) => conversation.id));
+          return [...current, ...fromServer.filter((conversation) => !known.has(conversation.id))];
+        });
+        setHistoryStatus("ready");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoryStatus("error");
+      });
+    return () => controller.abort();
+  }, [slug, historyAttempt]);
 
-  useEffect(() => () => abortRef.current?.controller.abort(), []);
+  useEffect(
+    () => () => {
+      abortRef.current?.controller.abort();
+      openRef.current?.abort();
+    },
+    [],
+  );
 
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
   const messages = active?.messages ?? [];
   const waitingHere = pendingId !== null && pendingId === activeId;
   const exchanges = toExchanges(messages, waitingHere);
+  // A saved conversation shows its thread only once the messages have loaded.
+  const threadNotReady = active !== null && active.saved && !active.loaded;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -117,26 +155,47 @@ export function ChatPanel() {
     }));
   }
 
-  async function ask(conversationId: string, question: string) {
+  /**
+   * Sends one question. `localId` is the conversation in this page's state;
+   * `serverId` is null when the server has no conversation for it yet.
+   */
+  async function ask(localId: string, serverId: string | null, question: string, questionId: string) {
     const controller = new AbortController();
-    abortRef.current = { id: conversationId, controller };
-    setPendingId(conversationId);
+    abortRef.current = { id: localId, controller };
+    setPendingId(localId);
 
     try {
-      // The conversation id is the session id, so follow-ups share context.
-      const response = await sendChat({ message: question, session_id: conversationId, company_id: COMPANY_ID }, controller.signal);
-      appendMessage(conversationId, {
-        id: newId(),
+      const response = await sendChat(slug, { message: question, conversation_id: serverId }, controller.signal);
+      const answer: ChatMessage = {
+        id: response.assistant_message_id,
         role: "assistant",
         content: response.answer,
         sources: response.sources,
-      });
+      };
+      // Swap the page's temporary ids for the server's.
+      updateConversation(localId, (conversation) => ({
+        ...conversation,
+        id: response.conversation_id,
+        title: response.title,
+        saved: true,
+        loaded: true,
+        updatedAt: Date.now(),
+        messages: [
+          ...conversation.messages.map((message) =>
+            message.id === questionId ? { ...message, id: response.user_message_id } : message,
+          ),
+          answer,
+        ],
+      }));
+      if (response.conversation_id !== localId) {
+        setActiveId((current) => (current === localId ? response.conversation_id : current));
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
-      appendMessage(conversationId, {
+      appendMessage(localId, {
         id: newId(),
         role: "assistant",
-        content: error instanceof ApiError ? error.message : "Something went wrong while getting an answer.",
+        content: errorText(error, "Something went wrong while getting an answer."),
         isError: true,
       });
     } finally {
@@ -149,29 +208,32 @@ export function ChatPanel() {
 
   function submit(text: string) {
     const question = text.trim();
-    if (!question || pendingId) return;
+    if (!question || pendingId || threadNotReady) return;
 
+    setNotice(null);
     const userMessage: ChatMessage = { id: newId(), role: "user", content: question };
-    let conversationId = activeId;
 
-    if (conversationId && active) {
-      appendMessage(conversationId, userMessage);
-    } else {
-      conversationId = newId();
-      const now = Date.now();
-      const conversation: Conversation = {
-        id: conversationId,
-        title: titleFrom(question),
-        createdAt: now,
-        updatedAt: now,
-        messages: [userMessage],
-      };
-      setConversations((current) => [conversation, ...current]);
-      setActiveId(conversationId);
+    if (active) {
+      appendMessage(active.id, userMessage);
+      setDraft("");
+      void ask(active.id, active.saved ? active.id : null, question, userMessage.id);
+      return;
     }
 
+    const now = Date.now();
+    const conversation: Conversation = {
+      id: newId(),
+      title: titleFrom(question),
+      createdAt: now,
+      updatedAt: now,
+      messages: [userMessage],
+      saved: false,
+      loaded: true,
+    };
+    setConversations((current) => [conversation, ...current]);
+    setActiveId(conversation.id);
     setDraft("");
-    void ask(conversationId, question);
+    void ask(conversation.id, null, question, userMessage.id);
   }
 
   function retry(errorId: string) {
@@ -180,24 +242,59 @@ export function ChatPanel() {
     const question = active.messages
       .slice(0, errorIndex)
       .reverse()
-      .find((message) => message.role === "user")?.content;
+      .find((message) => message.role === "user");
     if (!question) return;
 
     updateConversation(active.id, (conversation) => ({
       ...conversation,
       messages: conversation.messages.filter((message) => message.id !== errorId),
     }));
-    void ask(active.id, question);
+    void ask(active.id, active.saved ? active.id : null, question.content, question.id);
+  }
+
+  function applyFeedback(conversationId: string, messageId: string, value: "up" | "down" | undefined) {
+    updateConversation(conversationId, (conversation) => ({
+      ...conversation,
+      messages: conversation.messages.map((message) => (message.id === messageId ? { ...message, feedback: value } : message)),
+    }));
   }
 
   function setFeedback(messageId: string, value: "up" | "down") {
     if (!active) return;
-    updateConversation(active.id, (conversation) => ({
-      ...conversation,
-      messages: conversation.messages.map((message) =>
-        message.id === messageId ? { ...message, feedback: message.feedback === value ? undefined : value } : message,
-      ),
-    }));
+    const conversationId = active.id;
+    const previous = active.messages.find((message) => message.id === messageId)?.feedback;
+    const next = previous === value ? undefined : value;
+    applyFeedback(conversationId, messageId, next);
+    setMessageFeedback(slug, messageId, next ?? null).catch((error: unknown) => {
+      applyFeedback(conversationId, messageId, previous);
+      setNotice(errorText(error, "Your feedback wasn't saved. Try again."));
+    });
+  }
+
+  async function openConversation(conversation: Conversation) {
+    openRef.current?.abort();
+    const controller = new AbortController();
+    openRef.current = controller;
+    setOpeningId(conversation.id);
+    setOpenError(null);
+
+    try {
+      const detail = await getConversation(slug, conversation.id, controller.signal);
+      updateConversation(conversation.id, (current) => ({
+        ...current,
+        title: detail.title,
+        messages: detail.messages.map(fromMessage),
+        loaded: true,
+      }));
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setOpenError(errorText(error, "This chat couldn't be loaded."));
+    } finally {
+      if (openRef.current === controller) {
+        openRef.current = null;
+        setOpeningId(null);
+      }
+    }
   }
 
   function startNewChat() {
@@ -210,6 +307,10 @@ export function ChatPanel() {
   function selectConversation(id: string) {
     setActiveId(id);
     setDrawerOpen(false);
+    const conversation = conversations.find((item) => item.id === id);
+    if (conversation?.saved && !conversation.loaded && openingId !== id) {
+      void openConversation(conversation);
+    }
   }
 
   function deleteConversation(id: string) {
@@ -218,8 +319,15 @@ export function ChatPanel() {
       abortRef.current = null;
       setPendingId(null);
     }
+    const removed = conversations.find((conversation) => conversation.id === id);
     setConversations((current) => current.filter((conversation) => conversation.id !== id));
     if (activeId === id) setActiveId(null);
+    if (!removed?.saved) return;
+
+    deleteConversationRequest(slug, id).catch((error: unknown) => {
+      setConversations((current) => (current.some((conversation) => conversation.id === id) ? current : [...current, removed]));
+      setNotice(errorText(error, "That chat couldn't be deleted. Try again."));
+    });
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -237,16 +345,19 @@ export function ChatPanel() {
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
   const sidebarProps = {
     conversations: sorted,
+    status: historyStatus,
+    onRetryLoad: () => setHistoryAttempt((attempt) => attempt + 1),
     activeId,
     pendingId,
     onSelect: selectConversation,
     onNewChat: startNewChat,
     onDelete: deleteConversation,
   };
-  const isEmpty = exchanges.length === 0;
+  const isEmpty = active === null;
   const earlier = exchanges.slice(0, -1);
   const latest = exchanges.at(-1);
-  const canSend = draft.trim().length > 0 && pendingId === null;
+  const canSend = draft.trim().length > 0 && pendingId === null && !threadNotReady;
+  const greeting = company.welcome_message?.trim() || GREETING;
 
   function exchangeHandlers(exchange: ExchangeData, isLast: boolean) {
     const answer = exchange.answer;
@@ -278,8 +389,8 @@ export function ChatPanel() {
               <PanelIcon />
             </button>
           ) : null}
-          <button type="button" onClick={startNewChat} aria-label="Gradient X, start a new question" className="rounded-xl">
-            <Lockup section="Support" />
+          <button type="button" onClick={startNewChat} aria-label={`${company.name}, start a new question`} className="min-w-0 rounded-xl">
+            <CompanyLockup company={company} />
           </button>
         </div>
 
@@ -293,13 +404,6 @@ export function ChatPanel() {
               ))}
             </div>
           ) : null}
-          <Pill onClick={() => setKnowledgeOpen(true)}>
-            <span className="text-accent">
-              <DocsIcon />
-            </span>
-            <span className="hidden sm:inline">Documents</span>
-            <span className="sr-only sm:hidden">Documents</span>
-          </Pill>
           {!isEmpty ? <Pill onClick={startNewChat}>New question</Pill> : null}
           <ThemeToggle />
         </div>
@@ -339,22 +443,24 @@ export function ChatPanel() {
             {isEmpty ? (
               <div key="empty" className="flex min-h-full flex-col items-center justify-center px-6 py-10">
                 <span aria-hidden="true" className="mb-6 animate-fade-up [animation-delay:60ms]">
-                  <LogoMark size={56} />
+                  <CompanyMark company={company} size={56} />
                 </span>
                 <h1 className="max-w-2xl text-center font-display text-[32px] font-bold leading-tight tracking-tight text-ink sm:text-[40px]">
-                  {GREETING.split(" ").map((word, index, words) => (
-                    <span
-                      key={`${word}-${index}`}
-                      className="inline-block animate-fade-up"
-                      style={{ animationDelay: `${140 + index * 70}ms` }}
-                    >
-                      {word}
-                      {index < words.length - 1 ? " " : ""}
-                    </span>
+                  {/* The space sits between the spans: an inline-block drops its own trailing space. */}
+                  {greeting.split(" ").map((word, index, words) => (
+                    <Fragment key={`${word}-${index}`}>
+                      <span
+                        className="inline-block animate-fade-up"
+                        style={{ animationDelay: `${140 + index * 70}ms` }}
+                      >
+                        {word}
+                      </span>
+                      {index < words.length - 1 ? " " : null}
+                    </Fragment>
                   ))}
                 </h1>
                 <p className="mt-3 animate-fade-up text-center text-[15px] text-muted [animation-delay:520ms]">
-                  Every question, descended to its best answer.
+                  Ask {company.name} support anything.
                 </p>
                 <div className="mt-8 flex max-w-2xl flex-wrap justify-center gap-2">
                   {SUGGESTIONS.map((suggestion, index) => (
@@ -370,6 +476,21 @@ export function ChatPanel() {
                     </button>
                   ))}
                 </div>
+              </div>
+            ) : threadNotReady ? (
+              <div key={`status-${activeId}`} className="flex min-h-full flex-col items-center justify-center gap-4 px-6 py-10 text-center">
+                {openError && openingId === null ? (
+                  <>
+                    <p role="alert" className="max-w-sm text-[15px] text-ink-2">
+                      {openError}
+                    </p>
+                    <Pill onClick={() => active && void openConversation(active)}>Try again</Pill>
+                  </>
+                ) : (
+                  <p role="status" className="animate-shimmer text-[15px] text-muted">
+                    Loading this chat…
+                  </p>
+                )}
               </div>
             ) : (
               <div key={activeId ?? "none"} className="mx-auto w-full max-w-[1200px] px-4 pb-6 pt-2 md:px-7" aria-live="polite">
@@ -419,15 +540,19 @@ export function ChatPanel() {
                   <ArrowUpIcon />
                 </button>
               </div>
-              <p className="mt-2.5 text-center text-xs text-muted">
-                Gradient X only answers from your company&apos;s documents, and always shows which ones.
-              </p>
+              {notice ? (
+                <p role="alert" className="mt-2.5 text-center text-xs text-danger">
+                  {notice}
+                </p>
+              ) : (
+                <p className="mt-2.5 text-center text-xs text-muted">
+                  Answers come only from {company.name}&apos;s documents, and always show which ones.
+                </p>
+              )}
             </form>
           </div>
         </div>
       </div>
-
-      <KnowledgeDialog open={knowledgeOpen} onClose={() => setKnowledgeOpen(false)} />
     </div>
   );
 }
@@ -467,11 +592,21 @@ function ArrowUpIcon() {
   );
 }
 
-function DocsIcon() {
+/** The company's logo when it has one, otherwise the Gradient X mark. */
+function CompanyMark({ company, size }: { company: CompanyPublic; size: number }) {
+  if (!company.logo_url) return <LogoMark size={size} />;
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="block">
-      <path d="M4 1.75h5.25L12.5 5v8.25a1 1 0 01-1 1h-7.5a1 1 0 01-1-1V2.75a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="M9 1.75V5.25h3.5M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element -- logos are arbitrary external URLs
+    <img src={company.logo_url} alt="" width={size} height={size} className="block rounded-full object-cover" style={{ width: size, height: size }} />
+  );
+}
+
+function CompanyLockup({ company }: { company: CompanyPublic }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <CompanyMark company={company} size={34} />
+      <span className="truncate font-display text-[18px] font-extrabold leading-none tracking-tight text-ink">{company.name}</span>
+      <span className="whitespace-nowrap border-l border-line pl-2.5 text-[13px] text-muted">Support</span>
+    </span>
   );
 }

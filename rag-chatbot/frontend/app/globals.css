@@ -227,9 +227,12 @@ body {
   transition: background-color 200ms ease, color 200ms ease;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
+/* Layered so an element's own `outline-none` (with its own focus style) wins. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+  }
 }
 
 /* Columns of numbers align; standalone figures keep proportional digits. */

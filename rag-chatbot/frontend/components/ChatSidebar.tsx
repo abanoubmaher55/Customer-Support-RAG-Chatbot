@@ -4,8 +4,13 @@ import { useState } from "react";
 import { groupConversations, type Conversation } from "../lib/chatHistory";
 import { TrashIcon } from "./ConfirmDialog";
 
+export type HistoryStatus = "loading" | "ready" | "error";
+
 type ChatSidebarProps = {
   conversations: Conversation[];
+  /** Whether the previous chats have come back from the server. */
+  status: HistoryStatus;
+  onRetryLoad: () => void;
   activeId: string | null;
   pendingId: string | null;
   onSelect: (id: string) => void;
@@ -16,6 +21,8 @@ type ChatSidebarProps = {
 
 export function ChatSidebar({
   conversations,
+  status,
+  onRetryLoad,
   activeId,
   pendingId,
   onSelect,
@@ -73,7 +80,18 @@ export function ChatSidebar({
       </div>
 
       <nav aria-label="Previous chats" className="mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-        {conversations.length === 0 ? (
+        {conversations.length === 0 && status === "loading" ? (
+          <p role="status" className="animate-shimmer px-2 py-6 text-center text-sm text-muted">
+            Loading your chats…
+          </p>
+        ) : conversations.length === 0 && status === "error" ? (
+          <div className="animate-fade-in px-2 py-6 text-center text-sm leading-6 text-muted">
+            <p role="alert">Your previous chats couldn&apos;t be loaded.</p>
+            <button type="button" onClick={onRetryLoad} className="mt-2 font-semibold text-accent underline-offset-4 hover:underline">
+              Try again
+            </button>
+          </div>
+        ) : conversations.length === 0 ? (
           <p className="animate-fade-in px-2 py-6 text-center text-sm leading-6 text-muted">
             Your previous chats will appear here.
           </p>
