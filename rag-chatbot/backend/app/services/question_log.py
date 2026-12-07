@@ -1,56 +1,40 @@
-"""Customer question log for the admin analytics.
+"""Company-scoped customer question log backed by PostgreSQL (`question_logs`).
 
-Every question sent to POST /chat is recorded here (text, time, whether it was
-answered from documents, which sources were cited, latency). Embeddings for
-topic clustering are filled in lazily, so a failing embedding call never loses
-a question: rows without an embedding are embedded the next time analytics run.
+Every question sent to POST /c/{slug}/chat is recorded here with its company_id,
+conversation_id, user_id, message_id, cited sources, and latency. Embeddings for
+topic clustering are filled in lazily so a failing embedding call never loses a
+question.
 """
 
-import json
+from __future__ import annotations
+
 import logging
-import sqlite3
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import datetime, timezone
+from uuid import UUID
 
 import numpy as np
+from sqlalchemy import delete, insert, select, update
 
-from app.core.config import settings
+from app.db.models import QuestionLog, UserRole
+from app.db.session import SessionLocal, set_rls_context
 from app.ml import embeddings as ml_embeddings
 
 logger = logging.getLogger(__name__)
 
 EMBED_BATCH_SIZE = 100
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS questions (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    asked_at      REAL    NOT NULL,          -- unix seconds (UTC)
-    session_id    TEXT,
-    question      TEXT    NOT NULL,
-    answered      INTEGER NOT NULL,          -- 1 when the answer cited at least one source
-    source_count  INTEGER NOT NULL DEFAULT 0,
-    sources       TEXT    NOT NULL DEFAULT '[]',  -- JSON list of cited filenames
-    response_ms   REAL,
-    failed        INTEGER NOT NULL DEFAULT 0,     -- 1 when /chat returned an error
-    is_demo       INTEGER NOT NULL DEFAULT 0,     -- rows from scripts/seed_demo_questions.py
-    embedding     BLOB                            -- float32, L2-normalised; NULL until embedded
-);
-CREATE INDEX IF NOT EXISTS idx_questions_asked_at ON questions(asked_at);
-"""
-
-_init_lock = threading.Lock()
-_initialised: set[str] = set()
-
 
 @dataclass(frozen=True)
 class LoggedQuestion:
     id: int
+    company_id: UUID
     asked_at: float
     session_id: str | None
+    conversation_id: UUID | None
+    user_id: UUID | None
+    message_id: UUID | None
     question: str
     answered: bool
     sources: list[str]
@@ -60,106 +44,172 @@ class LoggedQuestion:
     embedding: np.ndarray | None
 
 
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    path = settings.analytics_db_path
-    with _init_lock:
-        if path not in _initialised:
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(path) as conn:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.executescript(_SCHEMA)
-            _initialised.add(path)
-    conn = sqlite3.connect(path, timeout=10)
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+def _to_datetime(ts: float | datetime | None) -> datetime:
+    if ts is None:
+        return datetime.now(timezone.utc)
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+    return datetime.fromtimestamp(float(ts), tz=timezone.utc)
+
+
+def _to_logged(row: QuestionLog) -> LoggedQuestion:
+    return LoggedQuestion(
+        id=int(row.id),
+        company_id=row.company_id,
+        asked_at=row.asked_at.timestamp(),
+        session_id=str(row.conversation_id) if row.conversation_id is not None else None,
+        conversation_id=row.conversation_id,
+        user_id=row.user_id,
+        message_id=row.message_id,
+        question=row.question,
+        answered=bool(row.answered),
+        sources=list(row.sources or []),
+        response_ms=row.response_ms,
+        failed=bool(row.failed),
+        is_demo=bool(row.is_demo),
+        embedding=_from_blob(row.embedding),
+    )
 
 
 def record_question(
     question: str,
     *,
-    session_id: str | None,
+    company_id: UUID,
+    conversation_id: UUID | None = None,
+    user_id: UUID | None = None,
+    message_id: UUID | None = None,
     sources: list[str],
     response_ms: float | None,
     failed: bool = False,
-    asked_at: float | None = None,
+    asked_at: float | datetime | None = None,
     is_demo: bool = False,
     embedding: np.ndarray | None = None,
-) -> int:
-    """Store one question; returns its row id. Never raises into the caller's request."""
-    with _connect() as conn:
-        cursor = conn.execute(
-            "INSERT INTO questions (asked_at, session_id, question, answered, source_count, sources,"
-            " response_ms, failed, is_demo, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                asked_at if asked_at is not None else time.time(),
-                session_id,
-                question,
-                int(bool(sources) and not failed),
-                len(sources),
-                json.dumps(sources),
-                response_ms,
-                int(failed),
-                int(is_demo),
-                _to_blob(embedding),
-            ),
+    actor_role: str = UserRole.CUSTOMER,
+) -> int | None:
+    """Store one company-scoped question in PostgreSQL.
+
+    Uses INSERT without RETURNING for customer writes so PostgreSQL keeps
+    `question_logs` 100% unreadable by customers under RLS.
+    """
+    values = {
+        "company_id": company_id,
+        "conversation_id": conversation_id,
+        "user_id": user_id,
+        "message_id": message_id,
+        "asked_at": _to_datetime(asked_at),
+        "question": question,
+        "answered": bool(sources) and not failed,
+        "source_count": len(sources),
+        "sources": list(sources),
+        "response_ms": response_ms,
+        "failed": failed,
+        "is_demo": is_demo,
+        "embedding": _to_blob(embedding),
+    }
+    with SessionLocal() as db:
+        set_rls_context(
+            db,
+            role=actor_role,
+            company_id=company_id,
+            user_id=user_id,
         )
-        return int(cursor.lastrowid)
+        if actor_role == UserRole.ADMIN:
+            stmt = insert(QuestionLog.__table__).values(**values).returning(QuestionLog.id)
+            row_id = db.execute(stmt).scalar_one()
+            db.commit()
+            return int(row_id)
+        db.execute(insert(QuestionLog.__table__).inline().values(**values))
+        db.commit()
+        return None
 
 
-def fetch_questions(since: float, until: float | None = None) -> list[LoggedQuestion]:
-    query = (
-        "SELECT id, asked_at, session_id, question, answered, sources, response_ms, failed, is_demo, embedding"
-        " FROM questions WHERE asked_at >= ?"
-    )
-    params: list[float] = [since]
-    if until is not None:
-        query += " AND asked_at < ?"
-        params.append(until)
-    query += " ORDER BY asked_at"
-    with _connect() as conn:
-        rows = conn.execute(query, params).fetchall()
-    return [
-        LoggedQuestion(
-            id=row[0],
-            asked_at=row[1],
-            session_id=row[2],
-            question=row[3],
-            answered=bool(row[4]),
-            sources=json.loads(row[5] or "[]"),
-            response_ms=row[6],
-            failed=bool(row[7]),
-            is_demo=bool(row[8]),
-            embedding=_from_blob(row[9]),
+def fetch_questions(
+    company_id: UUID,
+    since: float,
+    until: float | None = None,
+    *,
+    admin_id: UUID | None = None,
+) -> list[LoggedQuestion]:
+    """Fetch logged questions for ONE company within [since, until)."""
+    since_dt = _to_datetime(since)
+    until_dt = _to_datetime(until) if until is not None else None
+
+    with SessionLocal() as db:
+        set_rls_context(
+            db,
+            role=UserRole.ADMIN,
+            company_id=company_id,
+            user_id=admin_id,
         )
-        for row in rows
-    ]
+        stmt = select(QuestionLog).where(
+            QuestionLog.company_id == company_id,
+            QuestionLog.asked_at >= since_dt,
+        )
+        if until_dt is not None:
+            stmt = stmt.where(QuestionLog.asked_at < until_dt)
+        stmt = stmt.order_by(QuestionLog.asked_at.asc(), QuestionLog.id.asc())
+        rows = list(db.execute(stmt).scalars())
+    return [_to_logged(r) for r in rows]
 
 
-def save_embeddings(vectors: dict[int, np.ndarray]) -> None:
+def save_embeddings(
+    company_id: UUID,
+    vectors: dict[int, np.ndarray],
+    *,
+    admin_id: UUID | None = None,
+) -> None:
+    """Persist computed embeddings for one company's question_logs rows."""
     if not vectors:
         return
-    with _connect() as conn:
-        conn.executemany(
-            "UPDATE questions SET embedding = ? WHERE id = ?",
-            [(_to_blob(vector), row_id) for row_id, vector in vectors.items()],
+    with SessionLocal() as db:
+        set_rls_context(
+            db,
+            role=UserRole.ADMIN,
+            company_id=company_id,
+            user_id=admin_id,
         )
+        for row_id, vector in vectors.items():
+            db.execute(
+                update(QuestionLog)
+                .where(
+                    QuestionLog.id == row_id,
+                    QuestionLog.company_id == company_id,
+                )
+                .values(embedding=_to_blob(vector))
+            )
+        db.commit()
 
 
-def delete_demo_questions() -> int:
-    with _connect() as conn:
-        return conn.execute("DELETE FROM questions WHERE is_demo = 1").rowcount
+def delete_demo_questions(
+    company_id: UUID,
+    *,
+    admin_id: UUID | None = None,
+) -> int:
+    """Remove only this company's demo questions (is_demo=True)."""
+    with SessionLocal() as db:
+        set_rls_context(
+            db,
+            role=UserRole.ADMIN,
+            company_id=company_id,
+            user_id=admin_id,
+        )
+        result = db.execute(
+            delete(QuestionLog).where(
+                QuestionLog.company_id == company_id,
+                QuestionLog.is_demo.is_(True),
+            )
+        )
+        db.commit()
+        return int(result.rowcount or 0)
 
 
-def ensure_embeddings(questions: list[LoggedQuestion]) -> list[LoggedQuestion]:
-    """Embed any questions that don't have a vector yet and persist the result.
-
-    Returns the questions with embeddings filled in. Questions that still can't
-    be embedded (API down, quota) come back unchanged with embedding=None.
-    """
+def ensure_embeddings(
+    company_id: UUID,
+    questions: list[LoggedQuestion],
+    *,
+    admin_id: UUID | None = None,
+) -> list[LoggedQuestion]:
+    """Embed any questions missing a vector and persist the result for this company."""
     missing = [q for q in questions if q.embedding is None]
     if not missing:
         return questions
@@ -170,13 +220,18 @@ def ensure_embeddings(questions: list[LoggedQuestion]) -> list[LoggedQuestion]:
         try:
             vectors = ml_embeddings.embed_for_clustering([q.question for q in batch])
         except Exception:
-            logger.exception("Embedding %d logged questions failed; they'll be retried next run.", len(batch))
+            logger.exception(
+                "Embedding %d logged questions failed; they'll be retried next run.",
+                len(batch),
+            )
             break
         computed.update({q.id: vector for q, vector in zip(batch, vectors)})
 
-    save_embeddings(computed)
+    save_embeddings(company_id, computed, admin_id=admin_id)
     return [
-        q if q.embedding is not None or q.id not in computed else _with_embedding(q, computed[q.id])
+        q
+        if q.embedding is not None or q.id not in computed
+        else _with_embedding(q, computed[q.id])
         for q in questions
     ]
 

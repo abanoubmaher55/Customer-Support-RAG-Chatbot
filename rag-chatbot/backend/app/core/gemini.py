@@ -1,7 +1,11 @@
+import json
 import re
 import threading
+import time
 
 from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 
@@ -74,10 +78,8 @@ def compute_retry_delay(
 
 
 # Chat generation uses structured output so the service can validate grounding and citations.
-import json
-import time
-from pydantic import BaseModel, Field
-from google.genai import types
+class QueryRewrite(BaseModel):
+    search_query: str
 
 
 class StructuredAnswer(BaseModel):
@@ -118,8 +120,6 @@ def contextualize_question(message: str, history: list[tuple[str, str]]) -> str:
         "Preserve its language and intent. Do not answer it. Return JSON with one field: search_query.\n\n"
         f"Conversation:\n{transcript}\nLatest question: {message}"
     )
-    class QueryRewrite(BaseModel):
-        search_query: str
     response = _generate_with_retry(prompt, response_schema=QueryRewrite, temperature=0.1)
     parsed = getattr(response, "parsed", None)
     if parsed is not None:

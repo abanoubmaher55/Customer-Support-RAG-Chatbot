@@ -1,86 +1,81 @@
-"""Company-scoped RAG chat orchestration with bounded in-process session memory."""
+"""Company-scoped RAG chat orchestration (stateless; history is persisted in PostgreSQL)."""
+
+from __future__ import annotations
 
 import logging
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from app.core.config import settings
 from app.core.gemini import contextualize_question, generate_grounded_answer
-from app.models.schemas import ChatResponse, Source
+from app.models.schemas import Source
 from app.services.vectorstore import (
-    METADATA_COMPANY_ID_KEY, METADATA_FILENAME_KEY, METADATA_PAGE_KEY, get_vectorstore,
+    METADATA_COMPANY_ID_KEY,
+    METADATA_FILENAME_KEY,
+    METADATA_PAGE_KEY,
+    get_vectorstore,
 )
 
 logger = logging.getLogger(__name__)
 UNANSWERED_MESSAGE_EN = "I’m sorry, but I couldn’t find that information in this company’s knowledge base."
-UNANSWERED_MESSAGE_AR = "آسف، لم أجد هذه المعلومة في قاعدة المعرفة الخاصة بالشركة." 
+UNANSWERED_MESSAGE_AR = "آسف، لم أجد هذه المعلومة في قاعدة المعرفة الخاصة بالشركة."
 
 
 def _unanswered_message(message: str) -> str:
-    return UNANSWERED_MESSAGE_AR if any("\u0600" <= char <= "\u06ff" for char in message) else UNANSWERED_MESSAGE_EN
-
-@dataclass
-class _Session:
-    turns: list[tuple[str, str]] = field(default_factory=list)
-
-# Module-level store (not instance state), guarded for concurrent FastAPI requests.
-_sessions: OrderedDict[tuple[str, str], _Session] = OrderedDict()
-_sessions_lock = threading.RLock()
+    return (
+        UNANSWERED_MESSAGE_AR
+        if any("\u0600" <= char <= "\u06ff" for char in message)
+        else UNANSWERED_MESSAGE_EN
+    )
 
 
-def _get_history(company_id: str, session_id: str | None) -> list[tuple[str, str]]:
-    if not session_id:
-        return []
-    key = (company_id, session_id)
-    with _sessions_lock:
-        session = _sessions.get(key)
-        if session is None:
-            return []
-        _sessions.move_to_end(key)
-        return list(session.turns[-settings.chat_max_history_turns:])
-
-
-def _save_turn(company_id: str, session_id: str | None, message: str, answer: str) -> None:
-    if not session_id:
-        return
-    key = (company_id, session_id)
-    with _sessions_lock:
-        session = _sessions.setdefault(key, _Session())
-        session.turns.append((message, answer))
-        session.turns = session.turns[-settings.chat_max_history_turns:]
-        _sessions.move_to_end(key)
-        while len(_sessions) > settings.chat_max_sessions:
-            _sessions.popitem(last=False)
+@dataclass(frozen=True)
+class RAGAnswer:
+    answer: str
+    sources: list[Source] = field(default_factory=list)
 
 
 class ChatService:
     """Retrieve company-owned chunks and generate source-grounded answers."""
 
-    def ask(self, message: str, session_id: str | None = None, company_id: str | None = None) -> ChatResponse:
+    def ask(
+        self,
+        message: str,
+        *,
+        company_id: UUID | str,
+        history: list[tuple[str, str]] | None = None,
+    ) -> RAGAnswer:
         message = (message or "").strip()
-        company_id = (company_id or "").strip()
+        company_str = str(company_id).strip() if company_id is not None else ""
         if not message:
             raise ValueError("Message must not be empty or whitespace-only.")
-        if not company_id:
+        if not company_str:
             raise ValueError("company_id is required for company-scoped chat.")
 
-        history = _get_history(company_id, session_id)
-        search_query = contextualize_question(message, history) if history else message
+        bounded_history = list(history[-settings.chat_max_history_turns :]) if history else []
+        search_query = (
+            contextualize_question(message, bounded_history) if bounded_history else message
+        )
         vectorstore = get_vectorstore()
 
-        # Count only this tenant's chunks. Never run an unfiltered retrieval.
-        tenant_filter = {METADATA_COMPANY_ID_KEY: company_id}
+        # Always filter ChromaDB by company_id. Never run an unfiltered retrieval.
+        tenant_filter = {METADATA_COMPANY_ID_KEY: company_str}
         tenant_data = vectorstore.get(where=tenant_filter, include=["metadatas"])
         if not (tenant_data.get("ids") or []):
-            return self._finish(company_id, session_id, message, _unanswered_message(message), [])
+            return RAGAnswer(answer=_unanswered_message(message), sources=[])
 
         matches = vectorstore.similarity_search_with_relevance_scores(
-            search_query, k=max(1, settings.chat_top_k), filter=tenant_filter
+            search_query,
+            k=max(1, settings.chat_top_k),
+            filter=tenant_filter,
         )
-        relevant = [(doc, float(score)) for doc, score in matches if float(score) >= settings.chat_min_relevance_score]
+        relevant = [
+            (doc, float(score))
+            for doc, score in matches
+            if float(score) >= settings.chat_min_relevance_score
+        ]
         if not relevant:
-            return self._finish(company_id, session_id, message, _unanswered_message(message), [])
+            return RAGAnswer(answer=_unanswered_message(message), sources=[])
 
         context_blocks: list[str] = []
         for index, (doc, _score) in enumerate(relevant):
@@ -91,7 +86,10 @@ class ChatService:
 
         generated = generate_grounded_answer(message, context_blocks)
         if not generated.grounded:
-            return self._finish(company_id, session_id, message, generated.answer or _unanswered_message(message), [])
+            return RAGAnswer(
+                answer=generated.answer or _unanswered_message(message),
+                sources=[],
+            )
 
         sources: list[Source] = []
         seen: set[tuple[str, int | None]] = set()
@@ -112,10 +110,5 @@ class ChatService:
             sources.append(Source(filename=filename, page=page, snippet=snippet))
 
         if not sources:
-            return self._finish(company_id, session_id, message, _unanswered_message(message), [])
-        return self._finish(company_id, session_id, message, generated.answer.strip(), sources)
-
-    @staticmethod
-    def _finish(company_id: str, session_id: str | None, message: str, answer: str, sources: list[Source]) -> ChatResponse:
-        _save_turn(company_id, session_id, message, answer)
-        return ChatResponse(answer=answer, sources=sources)
+            return RAGAnswer(answer=_unanswered_message(message), sources=[])
+        return RAGAnswer(answer=generated.answer.strip(), sources=sources)

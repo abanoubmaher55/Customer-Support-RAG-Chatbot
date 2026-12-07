@@ -1,14 +1,18 @@
 import hashlib
 import io
 import math
+import mimetypes
 import os
 import time
 import uuid
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -26,11 +30,14 @@ from app.core.gemini import (
     is_rate_limit_error,
     parse_retry_delay,
 )
-from app.logger import index as index_log
 from app.cv.ocr import extract_text_from_pdf_page
+from app.db.models import DocumentRecord, DocumentStatus, UserRole
+from app.db.session import SessionLocal, set_rls_context
+from app.logger import index as index_log
 from app.services.vectorstore import (
-    METADATA_FILE_HASH_KEY,
     METADATA_COMPANY_ID_KEY,
+    METADATA_DOCUMENT_ID_KEY,
+    METADATA_FILE_HASH_KEY,
     METADATA_FILENAME_KEY,
     METADATA_PAGE_KEY,
     get_vectorstore,
@@ -125,7 +132,11 @@ class IndexService:
 
     @staticmethod
     def _load_documents(
-        filename: str, raw_bytes: bytes, file_hash: str, company_id: str
+        filename: str,
+        raw_bytes: bytes,
+        file_hash: str,
+        company_id: str,
+        document_id: str | None = None,
     ) -> list[Document]:
         if not raw_bytes:
             raise InvalidUploadError(f"Uploaded file '{filename}' is empty.")
@@ -137,6 +148,14 @@ class IndexService:
                 f"Unsupported file type '{ext}' for '{filename}'. "
                 f"Supported: {', '.join(sorted(allowed_extensions))}"
             )
+
+        base_meta: dict[str, object] = {
+            METADATA_FILENAME_KEY: filename,
+            METADATA_FILE_HASH_KEY: file_hash,
+            METADATA_COMPANY_ID_KEY: company_id,
+        }
+        if document_id:
+            base_meta[METADATA_DOCUMENT_ID_KEY] = document_id
 
         if ext == ".pdf":
             if raw_bytes[:4] != b"%PDF":
@@ -160,12 +179,7 @@ class IndexService:
                         docs.append(
                             Document(
                                 page_content=text,
-                                metadata={
-                                    METADATA_FILENAME_KEY: filename,
-                                    METADATA_PAGE_KEY: page_num,
-                                    METADATA_FILE_HASH_KEY: file_hash,
-                                    METADATA_COMPANY_ID_KEY: company_id,
-                                },
+                                metadata={**base_meta, METADATA_PAGE_KEY: page_num},
                             )
                         )
             except AppError:
@@ -183,16 +197,7 @@ class IndexService:
                 ) from exc
 
             docs = (
-                [
-                    Document(
-                        page_content=text,
-                        metadata={
-                            METADATA_FILENAME_KEY: filename,
-                            METADATA_FILE_HASH_KEY: file_hash,
-                            METADATA_COMPANY_ID_KEY: company_id,
-                        },
-                    )
-                ]
+                [Document(page_content=text, metadata=dict(base_meta))]
                 if text
                 else []
             )
@@ -260,22 +265,29 @@ class IndexService:
         except Exception:
             index_log.log_rollback_failed(filename, len(chunk_ids))
 
+    @staticmethod
+    def _coerce_uuid(value: UUID | str, label: str) -> UUID:
+        if isinstance(value, UUID):
+            return value
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise InvalidUploadError(f"{label} is required.")
+        try:
+            return UUID(cleaned)
+        except ValueError as exc:
+            raise InvalidUploadError(f"Invalid {label}.") from exc
+
     def index_files(
-        self, files: list[tuple[str, bytes]], company_id: str
+        self,
+        files: list[tuple[str, bytes]],
+        company_id: UUID | str,
+        uploaded_by: UUID | None = None,
     ) -> tuple[int, list[str]]:
-        """Parse, chunk, embed, and store uploaded files.
-
-        Args:
-            files: List of (filename, raw_bytes) pairs.
-
-        Returns:
-            A tuple of (indexed_count, indexed_filenames).
-        """
+        """Parse, chunk, embed, and store uploaded files synced between Postgres & ChromaDB."""
         if not files:
             raise InvalidUploadError("No files provided.")
-        company_id = company_id.strip() if company_id else ""
-        if not company_id:
-            raise InvalidUploadError("company_id is required for indexing.")
+        company_uuid = self._coerce_uuid(company_id, "company_id")
+        company_str = str(company_uuid)
 
         try:
             vectorstore = get_vectorstore()
@@ -290,45 +302,112 @@ class IndexService:
                 raise InvalidUploadError(f"Uploaded file '{filename}' is empty.")
 
             file_hash = self._compute_hash(raw_bytes)
+            mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+
+            # Check existing PostgreSQL document record under admin RLS.
+            previous_snapshot: dict[str, object] | None = None
+            with SessionLocal() as db:
+                set_rls_context(
+                    db,
+                    role=UserRole.ADMIN,
+                    company_id=company_uuid,
+                    user_id=uploaded_by,
+                )
+                record = db.execute(
+                    select(DocumentRecord).where(
+                        DocumentRecord.company_id == company_uuid,
+                        DocumentRecord.filename == filename,
+                    )
+                ).scalar_one_or_none()
+
+                if (
+                    record is not None
+                    and record.status == DocumentStatus.INDEXED
+                    and record.file_hash == file_hash
+                ):
+                    index_log.log_file_skipped(filename)
+                    continue
+
+                if record is not None:
+                    previous_snapshot = {
+                        "file_hash": record.file_hash,
+                        "file_size_bytes": record.file_size_bytes,
+                        "mime_type": record.mime_type,
+                        "chunk_count": record.chunk_count,
+                        "page_count": record.page_count,
+                        "status": record.status,
+                        "error_message": record.error_message,
+                        "uploaded_by": record.uploaded_by,
+                    }
+                    record.file_hash = file_hash
+                    record.file_size_bytes = len(raw_bytes)
+                    record.mime_type = mime_type
+                    record.uploaded_by = uploaded_by
+                    record.status = DocumentStatus.PROCESSING
+                    record.error_message = None
+                else:
+                    record = DocumentRecord(
+                        company_id=company_uuid,
+                        uploaded_by=uploaded_by,
+                        filename=filename,
+                        file_hash=file_hash,
+                        mime_type=mime_type,
+                        file_size_bytes=len(raw_bytes),
+                        chunk_count=0,
+                        page_count=None,
+                        status=DocumentStatus.PROCESSING,
+                        error_message=None,
+                    )
+                    db.add(record)
+                db.commit()
+                document_uuid = record.id
+
             try:
-                existing = vectorstore.get(
+                existing_chroma = vectorstore.get(
                     where={
                         "$and": [
                             {METADATA_FILENAME_KEY: filename},
-                            {METADATA_COMPANY_ID_KEY: company_id},
+                            {METADATA_COMPANY_ID_KEY: company_str},
                         ]
                     },
                     include=["metadatas"],
                 )
+                old_ids = existing_chroma.get("ids") or []
             except Exception as exc:
+                self._mark_document_failed(
+                    company_uuid, uploaded_by, document_uuid, previous_snapshot, str(exc)
+                )
                 raise StorageError(
                     f"Failed to query existing chunks for '{filename}': {exc}"
                 ) from exc
 
-            old_ids = existing.get("ids") or []
-            old_metadatas = existing.get("metadatas") or []
-
-            if old_ids and all(
-                meta and meta.get(METADATA_FILE_HASH_KEY) == file_hash
-                for meta in old_metadatas
-            ):
-                index_log.log_file_skipped(filename)
-                continue
-
-            index_log.log_loading_file(filename)
-            docs = self._load_documents(filename, raw_bytes, file_hash, company_id)
-
-            index_log.log_chunking_file(filename)
-            chunks = self.splitter.split_documents(docs)
-            if not chunks:
-                raise EmptyDocumentError(
-                    f"Document '{filename}' produced zero text chunks."
-                )
-
-            batches = self._build_batches(chunks)
-            index_log.log_embedding_batches(filename, len(chunks), len(batches))
             inserted_ids: list[str] = []
             try:
+                index_log.log_loading_file(filename)
+                docs = self._load_documents(
+                    filename,
+                    raw_bytes,
+                    file_hash,
+                    company_str,
+                    document_id=str(document_uuid),
+                )
+
+                index_log.log_chunking_file(filename)
+                chunks = self.splitter.split_documents(docs)
+                if not chunks:
+                    raise EmptyDocumentError(
+                        f"Document '{filename}' produced zero text chunks."
+                    )
+
+                pages = {
+                    doc.metadata.get(METADATA_PAGE_KEY)
+                    for doc in docs
+                    if isinstance(doc.metadata.get(METADATA_PAGE_KEY), int)
+                }
+                page_count = len(pages) if pages else None
+
+                batches = self._build_batches(chunks)
+                index_log.log_embedding_batches(filename, len(chunks), len(batches))
                 for batch in batches:
                     batch_ids = [str(uuid.uuid4()) for _ in batch]
                     self._add_batch_with_retry(vectorstore, batch, batch_ids, filename)
@@ -337,8 +416,26 @@ class IndexService:
                 if old_ids:
                     vectorstore.delete(ids=old_ids)
                     index_log.log_replaced_chunks(filename, len(old_ids))
-            except Exception:
+
+                with SessionLocal() as db:
+                    set_rls_context(
+                        db,
+                        role=UserRole.ADMIN,
+                        company_id=company_uuid,
+                        user_id=uploaded_by,
+                    )
+                    db_record = db.get(DocumentRecord, document_uuid)
+                    if db_record is not None:
+                        db_record.chunk_count = len(chunks)
+                        db_record.page_count = page_count
+                        db_record.status = DocumentStatus.INDEXED
+                        db_record.error_message = None
+                        db.commit()
+            except Exception as exc:
                 self._rollback_chunks(vectorstore, inserted_ids, filename)
+                self._mark_document_failed(
+                    company_uuid, uploaded_by, document_uuid, previous_snapshot, str(exc)
+                )
                 index_log.log_indexing_failed(filename)
                 raise
 
@@ -347,74 +444,143 @@ class IndexService:
 
         return indexed_count, indexed_filenames
 
-    def get_collection_stats(self, company_id: str) -> dict[str, int]:
-        """Return document/chunk counts scoped to one company."""
-        company_id = company_id.strip() if company_id else ""
-        if not company_id:
-            raise InvalidUploadError("company_id is required.")
-        try:
-            data = get_vectorstore().get(
-                where={METADATA_COMPANY_ID_KEY: company_id}, include=["metadatas"]
+    @staticmethod
+    def _mark_document_failed(
+        company_uuid: UUID,
+        uploaded_by: UUID | None,
+        document_uuid: UUID,
+        previous_snapshot: dict[str, object] | None,
+        error_message: str,
+    ) -> None:
+        with SessionLocal() as db:
+            set_rls_context(
+                db,
+                role=UserRole.ADMIN,
+                company_id=company_uuid,
+                user_id=uploaded_by,
             )
+            db_record = db.get(DocumentRecord, document_uuid)
+            if db_record is None:
+                return
+            if previous_snapshot is not None:
+                for key, value in previous_snapshot.items():
+                    setattr(db_record, key, value)
+            else:
+                db_record.status = DocumentStatus.FAILED
+                db_record.error_message = error_message[:1000]
+            db.commit()
+
+    def get_collection_stats(
+        self,
+        company_id: UUID | str,
+        db: Session | None = None,
+    ) -> dict[str, int]:
+        """Return indexed document & chunk counts from PostgreSQL for one company."""
+        company_uuid = self._coerce_uuid(company_id, "company_id")
+        try:
+            if db is not None:
+                row = db.execute(
+                    select(
+                        func.count(DocumentRecord.id),
+                        func.coalesce(func.sum(DocumentRecord.chunk_count), 0),
+                    ).where(
+                        DocumentRecord.company_id == company_uuid,
+                        DocumentRecord.status == DocumentStatus.INDEXED,
+                    )
+                ).one()
+            else:
+                with SessionLocal() as local_db:
+                    set_rls_context(local_db, role=UserRole.ADMIN, company_id=company_uuid)
+                    row = local_db.execute(
+                        select(
+                            func.count(DocumentRecord.id),
+                            func.coalesce(func.sum(DocumentRecord.chunk_count), 0),
+                        ).where(
+                            DocumentRecord.company_id == company_uuid,
+                            DocumentRecord.status == DocumentStatus.INDEXED,
+                        )
+                    ).one()
         except Exception as exc:
             raise StorageError(f"Failed to retrieve index statistics: {exc}") from exc
 
-        ids = data.get("ids") or []
-        metadatas = data.get("metadatas") or []
-
-        unique_docs = {
-            meta.get(METADATA_FILENAME_KEY)
-            for meta in metadatas
-            if meta and meta.get(METADATA_FILENAME_KEY)
-        }
-
         return {
-            "total_documents": len(unique_docs),
-            "total_chunks": len(ids),
+            "total_documents": int(row[0] or 0),
+            "total_chunks": int(row[1] or 0),
         }
 
-    def list_documents(self, company_id: str) -> list[dict]:
-        """List indexed files belonging to one company only."""
-        company_id = company_id.strip() if company_id else ""
-        if not company_id:
-            raise InvalidUploadError("company_id is required.")
+    def list_documents(
+        self,
+        company_id: UUID | str,
+        db: Session | None = None,
+    ) -> list[dict]:
+        """List indexed files belonging to one company from PostgreSQL."""
+        company_uuid = self._coerce_uuid(company_id, "company_id")
         try:
-            metadatas = get_vectorstore().get(
-                where={METADATA_COMPANY_ID_KEY: company_id}, include=["metadatas"]
-            ).get("metadatas") or []
+            stmt = (
+                select(DocumentRecord)
+                .where(
+                    DocumentRecord.company_id == company_uuid,
+                    DocumentRecord.status == DocumentStatus.INDEXED,
+                )
+                .order_by(func.lower(DocumentRecord.filename))
+            )
+            if db is not None:
+                records = list(db.execute(stmt).scalars())
+            else:
+                with SessionLocal() as local_db:
+                    set_rls_context(local_db, role=UserRole.ADMIN, company_id=company_uuid)
+                    records = list(local_db.execute(stmt).scalars())
         except Exception as exc:
             raise StorageError(f"Failed to list indexed documents: {exc}") from exc
 
-        chunk_counts: dict[str, int] = {}
-        pages: dict[str, set[int]] = {}
-        for meta in metadatas:
-            filename = meta.get(METADATA_FILENAME_KEY) if meta else None
-            if not filename:
-                continue
-            chunk_counts[filename] = chunk_counts.get(filename, 0) + 1
-            page = meta.get(METADATA_PAGE_KEY)
-            if isinstance(page, int):
-                pages.setdefault(filename, set()).add(page)
-
         return [
             {
-                "filename": filename,
-                "chunks": chunk_counts[filename],
-                "pages": len(pages[filename]) if filename in pages else None,
+                "id": str(rec.id),
+                "filename": rec.filename,
+                "chunks": rec.chunk_count,
+                "pages": rec.page_count,
+                "file_size_bytes": rec.file_size_bytes,
+                "uploaded_by": str(rec.uploaded_by) if rec.uploaded_by else None,
+                "created_at": rec.created_at.isoformat(),
             }
-            for filename in sorted(chunk_counts, key=str.lower)
+            for rec in records
         ]
 
-    def delete_document(self, filename: str, company_id: str) -> int:
-        """Delete a file only within the specified company."""
-        company_id = company_id.strip() if company_id else ""
-        if not company_id:
-            raise InvalidUploadError("company_id is required.")
+    def delete_document(
+        self,
+        filename: str,
+        company_id: UUID | str,
+        admin_id: UUID | None = None,
+    ) -> int:
+        """Delete a file's chunks from ChromaDB and its registry row from PostgreSQL."""
+        company_uuid = self._coerce_uuid(company_id, "company_id")
+        company_str = str(company_uuid)
+
+        with SessionLocal() as db:
+            set_rls_context(
+                db,
+                role=UserRole.ADMIN,
+                company_id=company_uuid,
+                user_id=admin_id,
+            )
+            record = db.execute(
+                select(DocumentRecord).where(
+                    DocumentRecord.company_id == company_uuid,
+                    DocumentRecord.filename == filename,
+                )
+            ).scalar_one_or_none()
+            record_chunks = record.chunk_count if record is not None else 0
+
         try:
             vectorstore = get_vectorstore()
             ids = (
                 vectorstore.get(
-                    where={"$and": [{METADATA_FILENAME_KEY: filename}, {METADATA_COMPANY_ID_KEY: company_id}]},
+                    where={
+                        "$and": [
+                            {METADATA_FILENAME_KEY: filename},
+                            {METADATA_COMPANY_ID_KEY: company_str},
+                        ]
+                    },
                     include=[],
                 ).get("ids")
                 or []
@@ -422,30 +588,67 @@ class IndexService:
         except Exception as exc:
             raise StorageError(f"Failed to look up '{filename}': {exc}") from exc
 
-        if not ids:
+        if not ids and record is None:
             raise DocumentNotFoundError(f"Document '{filename}' is not in the index.")
 
-        try:
-            vectorstore.delete(ids=ids)
-        except Exception as exc:
-            raise StorageError(f"Failed to delete '{filename}': {exc}") from exc
+        if ids:
+            try:
+                vectorstore.delete(ids=ids)
+            except Exception as exc:
+                raise StorageError(f"Failed to delete '{filename}': {exc}") from exc
 
-        index_log.log_deleted_document_chunks(filename, len(ids))
-        return len(ids)
+        with SessionLocal() as db:
+            set_rls_context(
+                db,
+                role=UserRole.ADMIN,
+                company_id=company_uuid,
+                user_id=admin_id,
+            )
+            db.execute(
+                delete(DocumentRecord).where(
+                    DocumentRecord.company_id == company_uuid,
+                    DocumentRecord.filename == filename,
+                )
+            )
+            db.commit()
 
-    def clear_index(self, company_id: str) -> int:
-        """Delete all indexed chunks belonging to one company only."""
-        company_id = company_id.strip() if company_id else ""
-        if not company_id:
-            raise InvalidUploadError("company_id is required.")
+        deleted_chunks = len(ids) if ids else record_chunks
+        index_log.log_deleted_document_chunks(filename, deleted_chunks)
+        return deleted_chunks
+
+    def clear_index(
+        self,
+        company_id: UUID | str,
+        admin_id: UUID | None = None,
+    ) -> int:
+        """Delete all ChromaDB chunks and PostgreSQL document rows belonging to one company."""
+        company_uuid = self._coerce_uuid(company_id, "company_id")
+        company_str = str(company_uuid)
         try:
             vectorstore = get_vectorstore()
-            ids = vectorstore.get(
-                where={METADATA_COMPANY_ID_KEY: company_id}, include=[]
-            ).get("ids") or []
+            ids = (
+                vectorstore.get(
+                    where={METADATA_COMPANY_ID_KEY: company_str},
+                    include=[],
+                ).get("ids")
+                or []
+            )
             if ids:
                 vectorstore.delete(ids=ids)
                 index_log.log_cleared_index_chunks(len(ids))
         except Exception as exc:
             raise StorageError(f"Failed to clear index: {exc}") from exc
+
+        with SessionLocal() as db:
+            set_rls_context(
+                db,
+                role=UserRole.ADMIN,
+                company_id=company_uuid,
+                user_id=admin_id,
+            )
+            db.execute(
+                delete(DocumentRecord).where(DocumentRecord.company_id == company_uuid)
+            )
+            db.commit()
+
         return len(ids)

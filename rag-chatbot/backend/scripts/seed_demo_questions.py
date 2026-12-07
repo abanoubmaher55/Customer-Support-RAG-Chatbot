@@ -15,8 +15,11 @@ import argparse
 import random
 import re
 import time
-import uuid
 
+from sqlalchemy import select
+
+from app.db.models import Company, UserRole
+from app.db.session import SessionLocal
 from app.ml.embeddings import embed_for_clustering
 from app.services import analytics_service, question_log
 
@@ -144,15 +147,26 @@ def _embed_with_retry(texts: list[str], attempts: int = 4):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--company-slug", required=True, help="slug of the company in PostgreSQL to seed")
     parser.add_argument("--count", type=int, default=240, help="number of questions (default 240)")
     parser.add_argument("--days", type=int, default=30, help="spread them over the last N days (default 30)")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
 
+    slug = args.company_slug.strip().lower()
+    with SessionLocal() as db:
+        company = db.execute(select(Company).where(Company.slug == slug)).scalar_one_or_none()
+        if company is None:
+            available = list(db.execute(select(Company.slug).order_by(Company.slug)).scalars())
+            raise SystemExit(
+                f"Company slug '{slug}' was not found. Available companies: {available or '(none)'}"
+            )
+        company_id = company.id
+        company_name = company.name
+
     rng = random.Random(args.seed)
     now = time.time()
     week_ago = now - 7 * DAY
-    sessions = [str(uuid.uuid4()) for _ in range(max(1, args.count // 3))]
 
     rows = []
     for _ in range(args.count):
@@ -166,13 +180,12 @@ def main() -> None:
             {
                 "question": rng.choice(phrasings),
                 "asked_at": asked_at,
-                "session_id": rng.choice(sessions),
                 "sources": rng.sample(files, k=min(len(files), rng.randint(1, 2))) if answered else [],
                 "response_ms": rng.lognormvariate(7.2, 0.35),  # ~1.3 s typical
             }
         )
 
-    print(f"Embedding {len(rows)} questions with Gemini…")
+    print(f"Embedding {len(rows)} questions for '{company_name}' ({slug}) with Gemini…")
     vectors = []
     for start in range(0, len(rows), BATCH):
         vectors.extend(_embed_with_retry([r["question"] for r in rows[start : start + BATCH]]))
@@ -181,15 +194,16 @@ def main() -> None:
     for row, vector in zip(rows, vectors):
         question_log.record_question(
             row["question"],
-            session_id=row["session_id"],
+            company_id=company_id,
             sources=row["sources"],
             response_ms=row["response_ms"],
             asked_at=row["asked_at"],
             is_demo=True,
             embedding=vector,
+            actor_role=UserRole.ADMIN,
         )
-    analytics_service.invalidate_cache()
-    print(f"Added {len(rows)} demo questions over the last {args.days} days. Open http://localhost:3001/admin/analytics")
+    analytics_service.invalidate_cache(company_id)
+    print(f"Added {len(rows)} demo questions for '{slug}' over the last {args.days} days.")
 
 
 if __name__ == "__main__":

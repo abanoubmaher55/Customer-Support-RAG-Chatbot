@@ -47,6 +47,23 @@ class Settings:
     ocr_min_page_chars: int = int(os.getenv("OCR_MIN_PAGE_CHARS", "20"))
     chroma_persist_dir: str = _resolve_chroma_dir()
     analytics_db_path: str = _resolve_analytics_db()
+    database_url: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://rag_user:rag_password@localhost:5432/rag_chatbot",
+    )
+    db_echo: bool = os.getenv("DB_ECHO", "false").strip().lower() in {"1", "true", "yes", "on"}
+    # JWT authentication settings
+    jwt_secret_key: str = os.getenv(
+        "JWT_SECRET_KEY",
+        "dev-only-change-me-in-production-at-least-32-bytes!",
+    )
+    jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
+    access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+    refresh_token_expire_days: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "14"))
+    # Initial Super Admin bootstrap credentials (used by scripts/seed_super_admin.py)
+    super_admin_email: str = os.getenv("SUPER_ADMIN_EMAIL", "superadmin@ragchatbot.com")
+    super_admin_password: str = os.getenv("SUPER_ADMIN_PASSWORD", "ChangeMe123!")
+    super_admin_name: str = os.getenv("SUPER_ADMIN_NAME", "Platform Super Admin")
     # Question embeddings for topic clustering (Gemini MRL truncation; 768 keeps the log small).
     question_embedding_dim: int = int(os.getenv("QUESTION_EMBEDDING_DIM", "768"))
     cors_origins: list[str] = [

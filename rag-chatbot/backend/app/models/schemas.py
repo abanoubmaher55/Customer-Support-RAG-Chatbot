@@ -1,3 +1,7 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -6,8 +10,7 @@ class ChatRequest(BaseModel):
         json_schema_extra={
             "example": {
                 "message": "How can I return a product?",
-                "session_id": "550e8400-e29b-41d4-a716-446655440000",
-                "company_id": "demo-company",
+                "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
             }
         }
     )
@@ -18,11 +21,9 @@ class ChatRequest(BaseModel):
         max_length=4000,
         description="User question for the RAG chatbot.",
     )
-    company_id: str = Field(..., min_length=1, max_length=128, description="Temporary tenant identifier; replace with authenticated company context.")
-    session_id: str | None = Field(
+    conversation_id: UUID | None = Field(
         default=None,
-        max_length=128,
-        description="Optional conversation session identifier.",
+        description="Existing conversation UUID to continue; omit to start a new conversation.",
     )
 
     @field_validator("message")
@@ -32,22 +33,6 @@ class ChatRequest(BaseModel):
         if not cleaned:
             raise ValueError("Message must not be empty or whitespace-only.")
         return cleaned
-
-    @field_validator("company_id")
-    @classmethod
-    def validate_company_id(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("company_id must not be empty.")
-        return cleaned
-
-    @field_validator("session_id")
-    @classmethod
-    def validate_session_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
 
 
 class Source(BaseModel):
@@ -64,6 +49,10 @@ class ChatResponse(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
+                "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
+                "title": "How can I return a product?",
+                "user_message_id": "11111111-1111-1111-1111-111111111111",
+                "assistant_message_id": "22222222-2222-2222-2222-222222222222",
                 "answer": "You can return eligible items within 14 days of delivery.",
                 "sources": [
                     {
@@ -76,11 +65,58 @@ class ChatResponse(BaseModel):
         }
     )
 
+    conversation_id: UUID = Field(..., description="Persistent conversation identifier.")
+    title: str = Field(..., description="Conversation title shown in the chat sidebar.")
+    user_message_id: UUID = Field(..., description="Stored ID of the user's question message.")
+    assistant_message_id: UUID = Field(..., description="Stored ID of the assistant's reply message.")
     answer: str = Field(..., description="Generated answer grounded in retrieved documents.")
     sources: list[Source] = Field(
         default_factory=list,
         description="Source document excerpts used to generate the answer.",
     )
+
+
+class MessageResponse(BaseModel):
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    sources: list[Source] = Field(default_factory=list)
+    feedback: Literal["up", "down"] | None = None
+    response_ms: float | None = None
+    created_at: datetime
+
+
+class ConversationSummaryResponse(BaseModel):
+    id: UUID
+    title: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationListResponse(BaseModel):
+    conversations: list[ConversationSummaryResponse] = Field(default_factory=list)
+
+
+class ConversationDetailResponse(BaseModel):
+    id: UUID
+    title: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+    messages: list[MessageResponse] = Field(default_factory=list)
+
+
+class MessageFeedbackRequest(BaseModel):
+    feedback: Literal["up", "down"] | None = Field(
+        default=None,
+        description="Set 'up', 'down', or null to clear feedback.",
+    )
+
+
+class DeleteConversationResponse(BaseModel):
+    status: str = "ok"
+    conversation_id: UUID
 
 
 class IndexResponse(BaseModel):
@@ -117,6 +153,7 @@ class IndexStatusResponse(BaseModel):
 
 
 class IndexedDocument(BaseModel):
+    id: str | None = Field(default=None, description="PostgreSQL document record UUID.")
     filename: str = Field(..., description="Original uploaded document filename.")
     chunks: int = Field(..., ge=0, description="Number of stored chunks for this document.")
     pages: int | None = Field(
@@ -124,6 +161,9 @@ class IndexedDocument(BaseModel):
         ge=1,
         description="Number of distinct PDF pages with text, or None for text files.",
     )
+    file_size_bytes: int | None = Field(default=None, ge=1)
+    uploaded_by: str | None = Field(default=None, description="Admin user UUID who uploaded the file.")
+    created_at: str | None = Field(default=None, description="ISO-8601 upload timestamp (UTC).")
 
 
 class IndexDocumentsResponse(BaseModel):
@@ -210,6 +250,7 @@ class RecentQuestion(BaseModel):
     asked_at: str
     answered: bool
     response_ms: float
+    conversation_id: str | None = None
 
 
 class TopicPoint(BaseModel):
@@ -264,3 +305,50 @@ class AnalyticsResponse(BaseModel):
 class DeleteDemoResponse(BaseModel):
     status: str
     deleted_questions: int
+
+
+class AdminConversationSummary(BaseModel):
+    id: UUID
+    title: str
+    visitor_id: UUID
+    visitor_name: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminConversationListResponse(BaseModel):
+    conversations: list[AdminConversationSummary] = Field(default_factory=list)
+    total: int
+    page: int
+    limit: int
+
+
+class AdminConversationDetailResponse(BaseModel):
+    id: UUID
+    title: str
+    visitor_id: UUID
+    visitor_name: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+    messages: list[MessageResponse] = Field(default_factory=list)
+
+
+class AdminTeamMember(BaseModel):
+    id: UUID
+    email: str
+    full_name: str
+    is_active: bool
+    last_login_at: datetime | None = None
+
+
+class AdminCompanyInfoResponse(BaseModel):
+    id: UUID
+    name: str
+    slug: str
+    chat_url_path: str
+    logo_url: str | None = None
+    welcome_message: str | None = None
+    primary_color: str | None = None
+    admins: list[AdminTeamMember] = Field(default_factory=list)

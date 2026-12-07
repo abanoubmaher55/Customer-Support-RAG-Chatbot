@@ -1,11 +1,14 @@
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.deps import TenantAuthContext, require_company_admin
 from app.core.exceptions import AppError
+from app.db.session import get_db
 from app.logger import index as index_log
 from app.models.schemas import (
     DeleteDocumentResponse,
@@ -28,14 +31,14 @@ def get_index_service() -> IndexService:
     "/upload",
     response_model=IndexResponse,
     status_code=status.HTTP_200_OK,
-    summary="Upload and index PDF, TXT, or MD documents",
+    summary="Upload and index PDF, TXT, or MD documents (Company Admin only)",
 )
 async def upload_documents(
     files: list[UploadFile] = File(
         ...,
-        description="One or more PDF, TXT, or MD files to index into the knowledge base.",
+        description="One or more PDF, TXT, or MD files to index into the company's knowledge base.",
     ),
-    company_id: str = Form(..., min_length=1, max_length=128, description="Temporary tenant identifier; replace with authenticated company context."),
+    auth: TenantAuthContext = Depends(require_company_admin),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexResponse:
     start_time = time.perf_counter()
@@ -92,7 +95,10 @@ async def upload_documents(
 
     try:
         indexed_count, indexed_filenames = await run_in_threadpool(
-            index_service.index_files, parsed_files, company_id
+            index_service.index_files,
+            parsed_files,
+            auth.company.id,
+            auth.user.id,
         )
     except (HTTPException, AppError):
         raise
@@ -122,16 +128,17 @@ async def upload_documents(
     "/status",
     response_model=IndexStatusResponse,
     status_code=status.HTTP_200_OK,
-    summary="Get current knowledge base index statistics",
+    summary="Get current company knowledge base index statistics (Company Admin only)",
 )
-async def get_index_status(
-    company_id: str = Query(..., min_length=1, max_length=128),
+def get_index_status(
+    auth: TenantAuthContext = Depends(require_company_admin),
+    db: Session = Depends(get_db),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexStatusResponse:
     index_log.log_status_received()
 
     try:
-        stats = await run_in_threadpool(index_service.get_collection_stats, company_id)
+        stats = index_service.get_collection_stats(auth.company.id, db=db)
         total_documents = int(stats.get("total_documents", 0))
         total_chunks = int(stats.get("total_chunks", 0))
     except (HTTPException, AppError):
@@ -154,16 +161,17 @@ async def get_index_status(
     "/documents",
     response_model=IndexDocumentsResponse,
     status_code=status.HTTP_200_OK,
-    summary="List indexed documents with their chunk counts",
+    summary="List indexed documents for the authenticated admin's company",
 )
-async def list_documents(
-    company_id: str = Query(..., min_length=1, max_length=128),
+def list_documents(
+    auth: TenantAuthContext = Depends(require_company_admin),
+    db: Session = Depends(get_db),
     index_service: IndexService = Depends(get_index_service),
 ) -> IndexDocumentsResponse:
     index_log.log_list_documents_received()
 
     try:
-        documents = await run_in_threadpool(index_service.list_documents, company_id)
+        documents = index_service.list_documents(auth.company.id, db=db)
     except (HTTPException, AppError):
         raise
     except Exception as exc:
@@ -181,17 +189,22 @@ async def list_documents(
     "/documents/{filename}",
     response_model=DeleteDocumentResponse,
     status_code=status.HTTP_200_OK,
-    summary="Remove one indexed document and all of its chunks",
+    summary="Remove one indexed document and all of its chunks (Company Admin only)",
 )
 async def delete_document(
     filename: str,
-    company_id: str = Query(..., min_length=1, max_length=128),
+    auth: TenantAuthContext = Depends(require_company_admin),
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteDocumentResponse:
     index_log.log_delete_document_received(filename)
 
     try:
-        deleted_chunks = await run_in_threadpool(index_service.delete_document, filename, company_id)
+        deleted_chunks = await run_in_threadpool(
+            index_service.delete_document,
+            filename,
+            auth.company.id,
+            auth.user.id,
+        )
     except (HTTPException, AppError):
         raise
     except Exception as exc:
@@ -209,16 +222,20 @@ async def delete_document(
     "",
     response_model=DeleteIndexResponse,
     status_code=status.HTTP_200_OK,
-    summary="Clear all indexed documents and chunks",
+    summary="Clear all indexed documents and chunks for the admin's company",
 )
 async def clear_index(
-    company_id: str = Query(..., min_length=1, max_length=128),
+    auth: TenantAuthContext = Depends(require_company_admin),
     index_service: IndexService = Depends(get_index_service),
 ) -> DeleteIndexResponse:
     index_log.log_clear_index_received()
 
     try:
-        deleted_chunks = await run_in_threadpool(index_service.clear_index, company_id)
+        deleted_chunks = await run_in_threadpool(
+            index_service.clear_index,
+            auth.company.id,
+            auth.user.id,
+        )
     except (HTTPException, AppError):
         raise
     except Exception as exc:

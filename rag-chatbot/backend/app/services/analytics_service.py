@@ -6,6 +6,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from uuid import UUID
 
 import numpy as np
 
@@ -33,12 +34,18 @@ MAX_POINTS = 1500
 TOP_N = 10
 CACHE_TTL_SECONDS = 600
 
-_cache: dict[tuple[int, int], tuple[tuple, float, AnalyticsResponse]] = {}
+_cache: dict[tuple[UUID, int, int], tuple[tuple, float, AnalyticsResponse]] = {}
 _lock = threading.Lock()  # one clustering run at a time
 
 
-def build_analytics(days: int, tz_offset_minutes: int = 0) -> AnalyticsResponse:
-    """`tz_offset_minutes` is JavaScript's Date#getTimezoneOffset() (UTC minus local)."""
+def build_analytics(
+    company_id: UUID,
+    days: int,
+    tz_offset_minutes: int = 0,
+    *,
+    admin_id: UUID | None = None,
+) -> AnalyticsResponse:
+    """Build company-scoped analytics; `tz_offset_minutes` is JS Date#getTimezoneOffset()."""
     offset = tz_offset_minutes * 60
     now = time.time()
     today = _local_day(now, offset)
@@ -46,13 +53,18 @@ def build_analytics(days: int, tz_offset_minutes: int = 0) -> AnalyticsResponse:
     previous_since = since - days * DAY
 
     with _lock:
-        rows = question_log.fetch_questions(previous_since)
+        rows = question_log.fetch_questions(
+            company_id,
+            previous_since,
+            admin_id=admin_id,
+        )
         fingerprint = (len(rows), rows[-1].id if rows else 0, today)
-        cached = _cache.get((days, tz_offset_minutes))
+        cache_key = (company_id, days, tz_offset_minutes)
+        cached = _cache.get(cache_key)
         if cached and cached[0] == fingerprint and now - cached[1] < CACHE_TTL_SECONDS:
             return cached[2]
 
-        rows = question_log.ensure_embeddings(rows)
+        rows = question_log.ensure_embeddings(company_id, rows, admin_id=admin_id)
         current = [q for q in rows if q.asked_at >= since]
         previous = [q for q in rows if q.asked_at < since]
         response = AnalyticsResponse(
@@ -67,15 +79,21 @@ def build_analytics(days: int, tz_offset_minutes: int = 0) -> AnalyticsResponse:
             recent_questions=_recent(current),
             topic_clusters=_topic_report(current, previous, days),
         )
-        response.topics = [TopicCount(topic=t.label, count=t.count) for t in response.topic_clusters.topics]
+        response.topics = [
+            TopicCount(topic=t.label, count=t.count) for t in response.topic_clusters.topics
+        ]
         if response.topic_clusters.status != "unavailable":  # retry failed embedding/clustering next time
-            _cache[(days, tz_offset_minutes)] = (fingerprint, now, response)
+            _cache[cache_key] = (fingerprint, now, response)
         return response
 
 
-def invalidate_cache() -> None:
+def invalidate_cache(company_id: UUID | None = None) -> None:
     with _lock:
-        _cache.clear()
+        if company_id is None:
+            _cache.clear()
+        else:
+            for key in [k for k in _cache if k[0] == company_id]:
+                _cache.pop(key, None)
 
 
 # ---------------------------------------------------------------- topics
@@ -275,7 +293,13 @@ def _sources(questions: list[LoggedQuestion]) -> list[SourceUsage]:
 
 def _recent(questions: list[LoggedQuestion]) -> list[RecentQuestion]:
     return [
-        RecentQuestion(question=q.question, asked_at=_iso(q.asked_at), answered=q.answered, response_ms=q.response_ms or 0.0)
+        RecentQuestion(
+            question=q.question,
+            asked_at=_iso(q.asked_at),
+            answered=q.answered,
+            response_ms=q.response_ms or 0.0,
+            conversation_id=str(q.conversation_id) if q.conversation_id is not None else None,
+        )
         for q in reversed(questions[-TOP_N:])
     ]
 
