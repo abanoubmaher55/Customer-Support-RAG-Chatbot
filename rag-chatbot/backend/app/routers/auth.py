@@ -58,7 +58,7 @@ def _company_public(company: Company | None) -> CompanyPublicResponse | None:
         logo_url=company.logo_url,
         welcome_message=company.welcome_message,
         primary_color=company.primary_color,
-        chat_url_path=f"/c/{company.slug}",
+        chat_url_path=f"/{company.slug}",
     )
 
 

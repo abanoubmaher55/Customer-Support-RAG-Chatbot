@@ -65,7 +65,7 @@ def get_admin_company(
         id=auth.company.id,
         name=auth.company.name,
         slug=auth.company.slug,
-        chat_url_path=f"/c/{auth.company.slug}",
+        chat_url_path=f"/{auth.company.slug}",
         logo_url=auth.company.logo_url,
         welcome_message=auth.company.welcome_message,
         primary_color=auth.company.primary_color,

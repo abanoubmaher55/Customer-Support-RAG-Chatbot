@@ -43,7 +43,7 @@ def _company_detail(
         id=company.id,
         name=company.name,
         slug=company.slug,
-        chat_url_path=f"/c/{company.slug}",
+        chat_url_path=f"/{company.slug}",
         created_by=company.created_by,
         logo_url=company.logo_url,
         welcome_message=company.welcome_message,

@@ -8,7 +8,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { DocumentList, UploadDropzone, UploadList } from "../knowledge/KnowledgeParts";
 import { useKnowledge } from "./KnowledgeProvider";
 
-/** Big-number tile: accent fill for documents, inverted ink for chunks. */
+/** Big-number tile: accent fill, or inverted ink. */
 export function CountTile({
   label,
   value,
@@ -47,13 +47,7 @@ export function CountTile({
 export function KnowledgeCounts({ linkTo }: { linkTo?: string }) {
   const kb = useKnowledge();
   const documents = kb.documents ? kb.documents.length : null;
-  const chunks = kb.documents ? kb.totalChunks : null;
-  return (
-    <>
-      <CountTile label="Documents" value={documents} tone="accent" href={linkTo} />
-      <CountTile label="Chunks" value={chunks} tone="ink" href={linkTo} delay={60} />
-    </>
-  );
+  return <CountTile label="Documents" value={documents} tone="accent" href={linkTo} />;
 }
 
 export function UploadTile({ className = "" }: { className?: string }) {
@@ -118,7 +112,7 @@ export function DocumentsTile({ className = "", limit }: { className?: string; l
         {pending ? (
           <p>
             <strong className="font-semibold text-ink">{pending.filename}</strong> and its {formatCount(pending.chunks)}{" "}
-            {pending.chunks === 1 ? "chunk" : "chunks"} will be deleted from the index. Customers stop getting answers
+            {pending.chunks === 1 ? "group" : "groups"} will be deleted from the index. Customers stop getting answers
             from it right away.
           </p>
         ) : null}
@@ -135,7 +129,7 @@ export function ResetTile() {
   return (
     <div className="flex animate-fade-up flex-wrap items-center justify-between gap-3 rounded-[28px] border border-danger/45 bg-surface px-[22px] py-5 [animation-delay:240ms]">
       <p className="text-sm text-muted">
-        <strong className="font-semibold text-ink">Reset the knowledge base.</strong> Deletes every chunk. Gradient X has
+        <strong className="font-semibold text-ink">Reset the knowledge base.</strong> Deletes every group. Gradient X has
         nothing to answer from until you add documents again.
       </p>
       <button
@@ -149,7 +143,7 @@ export function ResetTile() {
       <ConfirmDialog open={open} title="Clear the whole index?" confirmLabel="Clear index" onConfirm={kb.clearAll} onClose={() => setOpen(false)}>
         <p>
           This deletes {formatCount(kb.documents?.length ?? 0)} documents and{" "}
-          <strong className="font-semibold text-ink">{formatCount(kb.totalChunks)} chunks</strong>. It can&apos;t be
+          <strong className="font-semibold text-ink">{formatCount(kb.totalChunks)} {kb.totalChunks === 1 ? "group" : "groups"}</strong>. It can&apos;t be
           undone.
         </p>
       </ConfirmDialog>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePresence } from "../../lib/usePresence";
 
 type ModalProps = {
@@ -47,7 +48,7 @@ export function Modal({ open, title, description, onClose, children, locked = fa
 
   if (!mounted) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto px-4 py-8">
       <button
         type="button"
@@ -88,7 +89,8 @@ export function Modal({ open, title, description, onClose, children, locked = fa
         </div>
         <div className="mt-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

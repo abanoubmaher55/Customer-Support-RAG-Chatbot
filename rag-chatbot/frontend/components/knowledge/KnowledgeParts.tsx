@@ -5,6 +5,7 @@ import { formatBytes, formatCount } from "../../lib/format";
 import type { IndexedDocument } from "../../lib/types";
 import type { UploadItem } from "../../lib/useKnowledgeBase";
 import { TrashIcon } from "../ConfirmDialog";
+import { Loading } from "../Loading";
 
 const ACCEPT = ".pdf,.txt,.md";
 
@@ -75,7 +76,7 @@ export function UploadList({ items, onDismiss }: { items: UploadItem[]; onDismis
             <span className="block truncate font-medium text-ink">{item.name}</span>
             <span className={`block text-xs ${item.state === "error" ? "text-danger" : "text-muted"}`}>
               {item.state === "queued" && `Waiting · ${formatBytes(item.size)}`}
-              {item.state === "indexing" && "Reading, chunking and embedding…"}
+              {item.state === "indexing" && "Loading…"}
               {item.state === "done" && "Indexed"}
               {item.state === "skipped" && item.message}
               {item.state === "error" && item.message}
@@ -125,7 +126,7 @@ function UploadStateIcon({ state }: { state: UploadItem["state"] }) {
   );
 }
 
-/** Indexed files with chunk counts; each row has a remove button. */
+/** Indexed files with group (chunk) counts; each row has a remove button. */
 export function DocumentList({
   documents,
   removing,
@@ -138,13 +139,7 @@ export function DocumentList({
   emptyHint?: string;
 }) {
   if (documents === null) {
-    return (
-      <ul className="space-y-2" aria-busy="true" aria-label="Loading documents">
-        {[0, 1, 2].map((index) => (
-          <li key={index} className="h-11 animate-pulse rounded-2xl bg-surface-2" />
-        ))}
-      </ul>
-    );
+    return <Loading size="compact" label="Loading documents…" />;
   }
 
   if (documents.length === 0) {
@@ -175,7 +170,7 @@ export function DocumentList({
                 <span className="text-accent-text">removing…</span>
               ) : (
                 <>
-                  {formatCount(doc.chunks)} {doc.chunks === 1 ? "chunk" : "chunks"}
+                  {formatCount(doc.chunks)} {doc.chunks === 1 ? "group" : "groups"}
                   {doc.pages ? <span className="hidden sm:inline"> · {doc.pages} p.</span> : null}
                 </>
               )}

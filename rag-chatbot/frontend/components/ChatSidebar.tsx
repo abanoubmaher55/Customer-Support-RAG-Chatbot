@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { groupConversations, type Conversation } from "../lib/chatHistory";
 import { TrashIcon } from "./ConfirmDialog";
+import { Loading } from "./Loading";
 
 export type HistoryStatus = "loading" | "ready" | "error";
 
@@ -81,9 +82,7 @@ export function ChatSidebar({
 
       <nav aria-label="Previous chats" className="mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         {conversations.length === 0 && status === "loading" ? (
-          <p role="status" className="animate-shimmer px-2 py-6 text-center text-sm text-muted">
-            Loading your chats…
-          </p>
+          <Loading size="compact" label="Loading your chats…" className="px-2" />
         ) : conversations.length === 0 && status === "error" ? (
           <div className="animate-fade-in px-2 py-6 text-center text-sm leading-6 text-muted">
             <p role="alert">Your previous chats couldn&apos;t be loaded.</p>

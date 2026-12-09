@@ -5,6 +5,7 @@ import { ApiError, createCompanyAdmin, listCompanyAdmins, updateCompanyAdmin } f
 import { formatRelative } from "../../lib/format";
 import type { AuthUser, CompanyDetail } from "../../lib/types";
 import { FIELD_INPUT, Field, Modal, PrimaryButton } from "../admin/Modal";
+import { Loading } from "../Loading";
 import { StatusBadge } from "../admin/StatusBadge";
 
 type Props = {
@@ -115,11 +116,7 @@ export function CompanyAdminsDialog({ open, company, onClose, onCountChange }: P
             </button>
           </div>
         ) : admins === null ? (
-          <div className="space-y-2" aria-busy="true" aria-label="Loading admins">
-            {[0, 1].map((index) => (
-              <div key={index} className="h-14 animate-pulse rounded-2xl bg-surface-2" />
-            ))}
-          </div>
+          <Loading size="compact" label="Loading admins…" />
         ) : admins.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-line-strong px-4 py-5 text-center text-sm text-muted">
             No admins yet. Add the first one below.

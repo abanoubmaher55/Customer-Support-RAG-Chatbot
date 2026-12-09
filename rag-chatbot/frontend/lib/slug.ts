@@ -8,3 +8,6 @@ export function slugify(value: string) {
 }
 
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Company chats live at /{slug}, so these top-level paths can't be company slugs. Keep in sync with the backend. */
+export const RESERVED_SLUGS = new Set(["admin", "super-admin", "c", "api", "404", "500"]);

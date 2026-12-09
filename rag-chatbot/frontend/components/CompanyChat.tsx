@@ -6,6 +6,7 @@ import { ApiError, getCompanyPublic } from "../lib/api";
 import type { CompanyPublic } from "../lib/types";
 import { ensureVisitorSession } from "../lib/visitorAuth";
 import { ChatPanel } from "./ChatPanel";
+import { Loading } from "./Loading";
 import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -54,7 +55,7 @@ export function CompanyChat({ slug }: { slug: string }) {
     return (
       <CenteredScreen title="Company not found or inactive">
         <p>
-          There&apos;s no active support chat at <span className="font-semibold text-ink">/c/{slug}</span>. Check the link
+          There&apos;s no active support chat at <span className="font-semibold text-ink">/{slug}</span>. Check the link
           you were given, or ask the company for a new one.
         </p>
         <Link href="/" className="mt-6 inline-flex h-10 items-center rounded-full border border-line px-4 text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
@@ -79,14 +80,7 @@ export function CompanyChat({ slug }: { slug: string }) {
     );
   }
 
-  return (
-    <div className="flex h-dvh items-center justify-center bg-bg">
-      <p role="status" className="flex animate-shimmer flex-col items-center gap-4 text-[15px] text-muted">
-        <LogoMark size={44} />
-        Opening chat…
-      </p>
-    </div>
-  );
+  return <Loading size="screen" label="Opening chat…" />;
 }
 
 export function CenteredScreen({ title, children }: { title: string; children: ReactNode }) {

@@ -14,6 +14,7 @@ import type { CompanyPublic } from "../lib/types";
 import { usePresence } from "../lib/usePresence";
 import { ChatSidebar, PanelIcon, type HistoryStatus } from "./ChatSidebar";
 import { ListExchange, MapExchange, type ExchangeData } from "./chat/Exchange";
+import { Loading } from "./Loading";
 import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -487,9 +488,7 @@ export function ChatPanel({ company }: { company: CompanyPublic }) {
                     <Pill onClick={() => active && void openConversation(active)}>Try again</Pill>
                   </>
                 ) : (
-                  <p role="status" className="animate-shimmer text-[15px] text-muted">
-                    Loading this chat…
-                  </p>
+                  <Loading label="Loading this chat…" className="px-0" />
                 )}
               </div>
             ) : (

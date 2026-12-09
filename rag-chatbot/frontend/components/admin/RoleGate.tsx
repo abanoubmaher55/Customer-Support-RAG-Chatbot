@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import type { UserRole } from "../../lib/types";
-import { LogoMark } from "../Logo";
+import { Loading } from "../Loading";
 import { homeFor, useAdminAuth } from "./AdminAuthProvider";
 
 /**
@@ -31,12 +31,5 @@ export function RoleGate({ role, children }: { role: Exclude<UserRole, "customer
 }
 
 export function FullScreenStatus({ label }: { label: string }) {
-  return (
-    <div className="flex h-dvh items-center justify-center bg-bg">
-      <p role="status" className="flex animate-shimmer flex-col items-center gap-4 text-[15px] text-muted">
-        <LogoMark size={44} />
-        {label}
-      </p>
-    </div>
-  );
+  return <Loading size="screen" label={label} />;
 }
