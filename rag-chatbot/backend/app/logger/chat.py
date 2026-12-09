@@ -38,3 +38,21 @@ def log_chat_completed(
         sources_count,
         elapsed_ms,
     )
+
+
+def log_rerank_completed(
+    candidates_count: int, selected_count: int, elapsed_ms: float
+) -> None:
+    logger.info(
+        "Reranking completed | candidates=%d | selected=%d | elapsed_ms=%.1f",
+        candidates_count,
+        selected_count,
+        elapsed_ms,
+    )
+
+
+def log_rerank_failed(exc: Exception) -> None:
+    logger.warning(
+        "Cross-encoder reranking failed; falling back to vector search order: %s",
+        exc,
+    )

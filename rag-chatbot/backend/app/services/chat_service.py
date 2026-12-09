@@ -8,6 +8,7 @@ from uuid import UUID
 
 from app.core.config import settings
 from app.core.gemini import contextualize_question, generate_grounded_answer
+from app.ml.reranker import rerank_matches
 from app.models.schemas import Source
 from app.services.vectorstore import (
     METADATA_COMPANY_ID_KEY,
@@ -64,9 +65,14 @@ class ChatService:
         if not (tenant_data.get("ids") or []):
             return RAGAnswer(answer=_unanswered_message(message), sources=[])
 
+        retrieval_k = (
+            max(1, settings.reranker_candidates_k)
+            if settings.reranker_enabled
+            else max(1, settings.chat_top_k)
+        )
         matches = vectorstore.similarity_search_with_relevance_scores(
             search_query,
-            k=max(1, settings.chat_top_k),
+            k=retrieval_k,
             filter=tenant_filter,
         )
         relevant = [
@@ -76,6 +82,16 @@ class ChatService:
         ]
         if not relevant:
             return RAGAnswer(answer=_unanswered_message(message), sources=[])
+
+        if settings.reranker_enabled:
+            relevant = rerank_matches(
+                search_query,
+                relevant,
+                top_n=settings.reranker_top_n,
+                min_score=settings.reranker_min_score,
+            )
+            if not relevant:
+                return RAGAnswer(answer=_unanswered_message(message), sources=[])
 
         context_blocks: list[str] = []
         for index, (doc, _score) in enumerate(relevant):
