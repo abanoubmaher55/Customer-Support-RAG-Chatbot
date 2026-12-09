@@ -42,6 +42,14 @@ class Settings:
     chat_min_relevance_score: float = float(os.getenv("CHAT_MIN_RELEVANCE_SCORE", "0.35"))
     chat_max_history_turns: int = int(os.getenv("CHAT_MAX_HISTORY_TURNS", "6"))
     chat_max_sessions: int = int(os.getenv("CHAT_MAX_SESSIONS", "1000"))
+    reranker_enabled: bool = os.getenv("RERANKER_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+    reranker_api_key: str = os.getenv("RERANKER_API_KEY", "")
+    reranker_api_url: str = os.getenv("RERANKER_API_URL", "https://api.cohere.com/v2/rerank")
+    reranker_model: str = os.getenv("RERANKER_MODEL", "rerank-v5.0-fast")
+    reranker_candidates_k: int = int(os.getenv("RERANKER_CANDIDATES_K", "20"))
+    reranker_top_n: int = int(os.getenv("RERANKER_TOP_N", "3"))
+    reranker_min_score: float = float(os.getenv("RERANKER_MIN_SCORE", "0.1"))
+    reranker_timeout_seconds: float = float(os.getenv("RERANKER_TIMEOUT_SECONDS", "10.0"))
     gemini_ocr_model: str = os.getenv("GEMINI_OCR_MODEL", "") or gemini_chat_model
     ocr_enabled: bool = os.getenv("OCR_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
     ocr_min_page_chars: int = int(os.getenv("OCR_MIN_PAGE_CHARS", "20"))
