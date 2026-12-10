@@ -94,7 +94,7 @@ export default function AdminLoginPage() {
               />
             </Field>
             {needsCompany ? (
-              <Field label="Company slug" htmlFor="login-company" hint="The part after /c/ in your company's chat link.">
+              <Field label="Company slug" htmlFor="login-company" hint="The part after the / in your company's chat link, e.g. acme.">
                 <input
                   id="login-company"
                   autoComplete="organization"

@@ -27,7 +27,7 @@ export type CompanyPublic = {
   logo_url: string | null;
   welcome_message: string | null;
   primary_color: string | null;
-  /** e.g. "/c/acme" */
+  /** e.g. "/acme" */
   chat_url_path: string;
 };
 

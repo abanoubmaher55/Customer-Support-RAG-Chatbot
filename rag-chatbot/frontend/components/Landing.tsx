@@ -12,19 +12,19 @@ export function Landing() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (slug) router.push(`/c/${slug}`);
+    if (slug) router.push(`/${slug}`);
   }
 
   return (
     <CenteredScreen title="Customer support, one link per company">
       <p>
-        Each company has its own support chat at <span className="font-semibold text-ink">/c/&lt;company&gt;</span>. Open
+        Each company has its own support chat at <span className="font-semibold text-ink">/&lt;company&gt;</span>. Open
         the link you were given, or enter the company here.
       </p>
       <form onSubmit={handleSubmit} className="mt-7 w-full max-w-sm">
         <div className="flex items-center gap-1.5 rounded-full border-[1.5px] border-line bg-surface py-1.5 pl-5 pr-1.5 transition-colors duration-200 focus-within:border-accent">
           <label htmlFor="company-slug" className="shrink-0 text-[15px] text-muted">
-            /c/
+            /
           </label>
           <input
             id="company-slug"

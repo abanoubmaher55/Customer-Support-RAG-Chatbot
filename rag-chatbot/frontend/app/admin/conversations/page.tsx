@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ConversationThread } from "../../../components/admin/ConversationThread";
+import { Loading } from "../../../components/Loading";
 import { ApiError, getAdminConversation, listAdminConversations } from "../../../lib/api";
 import { formatRelative } from "../../../lib/format";
 import type { AdminConversationDetail, AdminConversationListResponse } from "../../../lib/types";
@@ -113,7 +114,7 @@ function Conversations() {
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2 max-lg:max-h-[65vh]">
           {list.status === "loading" ? (
-            <ListSkeleton />
+            <Loading size="compact" label="Loading conversations…" />
           ) : list.status === "error" ? (
             <div className="px-3 py-8 text-center text-sm text-ink-2">
               <p role="alert">{list.message}</p>
@@ -196,7 +197,7 @@ function Conversations() {
             Choose a conversation to read the whole thread.
           </div>
         ) : detail.status === "loading" ? (
-          <ThreadSkeleton />
+          <Loading label="Loading conversation…" className="h-full" />
         ) : detail.status === "error" ? (
           <div className="flex h-full min-h-60 flex-col items-center justify-center gap-2 text-center text-sm text-ink-2">
             <p role="alert">{detail.message}</p>
@@ -227,31 +228,10 @@ function PageButton({ disabled, onClick, children }: { disabled: boolean; onClic
   );
 }
 
-function ListSkeleton() {
-  return (
-    <div className="space-y-2 p-1" aria-busy="true" aria-label="Loading conversations">
-      {[0, 1, 2, 3, 4].map((index) => (
-        <div key={index} className="h-14 animate-pulse rounded-[18px] bg-surface-2" />
-      ))}
-    </div>
-  );
-}
-
-function ThreadSkeleton() {
-  return (
-    <div className="space-y-4" aria-busy="true" aria-label="Loading conversation">
-      <div className="h-6 w-2/3 animate-pulse rounded-full bg-surface-2" />
-      <div className="ml-auto h-12 w-1/2 animate-pulse rounded-[20px] bg-surface-2" />
-      <div className="h-24 animate-pulse rounded-[22px] bg-surface-2" />
-    </div>
-  );
-}
-
 function PanelsSkeleton() {
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
-      <div className="h-96 animate-pulse rounded-[28px] border border-line bg-surface" />
-      <div className="h-96 animate-pulse rounded-[28px] border border-line bg-surface max-lg:hidden" />
+    <div className="rounded-[28px] border border-line bg-surface">
+      <Loading label="Loading conversations…" className="min-h-96" />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePresence } from "../lib/usePresence";
 
 type ConfirmDialogProps = {
@@ -54,7 +55,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, 
     else onClose();
   }
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center px-4">
       <button
         type="button"
@@ -104,7 +105,8 @@ export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, 
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

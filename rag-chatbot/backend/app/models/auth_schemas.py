@@ -10,6 +10,9 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# Company chats are served at the site root (/{slug}), so these paths can't be slugs.
+# Keep in sync with RESERVED_SLUGS in frontend/lib/slug.ts.
+RESERVED_SLUGS = frozenset({"admin", "super-admin", "c", "api", "404", "500"})
 HEX_COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
 EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$")
 
@@ -30,6 +33,8 @@ def _clean_slug(value: str) -> str:
         raise ValueError(
             "Slug must be lowercase alphanumeric words separated by single hyphens (e.g. 'acme-corp')."
         )
+    if cleaned in RESERVED_SLUGS:
+        raise ValueError(f"'{cleaned}' is reserved by the site and can't be used as a company slug.")
     return cleaned
 
 

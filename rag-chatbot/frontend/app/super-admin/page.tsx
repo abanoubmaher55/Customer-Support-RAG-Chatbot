@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAdminAuth } from "../../components/admin/AdminAuthProvider";
 import { CopyLinkButton } from "../../components/admin/CopyLinkButton";
 import { StatusBadge } from "../../components/admin/StatusBadge";
+import { Loading } from "../../components/Loading";
 import { Lockup } from "../../components/Logo";
 import { CompanyAdminsDialog } from "../../components/superadmin/CompanyAdminsDialog";
 import { CreateCompanyDialog } from "../../components/superadmin/CreateCompanyDialog";
@@ -124,11 +125,7 @@ export default function SuperAdminPage() {
 
           <section aria-label="Companies" className="animate-fade-up overflow-hidden rounded-[28px] border border-line bg-surface [animation-delay:80ms]">
             {load.status === "loading" ? (
-              <div className="space-y-2 p-5" aria-busy="true" aria-label="Loading companies">
-                {[0, 1, 2].map((index) => (
-                  <div key={index} className="h-14 animate-pulse rounded-2xl bg-surface-2" />
-                ))}
-              </div>
+              <Loading label="Loading companies…" />
             ) : load.status === "error" ? (
               <div className="px-5 py-10 text-center text-sm text-ink-2">
                 <p role="alert">{load.message}</p>
@@ -179,7 +176,7 @@ export default function SuperAdminPage() {
                         </td>
                         <td className="py-3 pr-4">
                           <span className="flex items-center gap-2">
-                            <code className="rounded-full bg-surface-2 px-2.5 py-1 text-xs text-ink-2">/c/{company.slug}</code>
+                            <code className="rounded-full bg-surface-2 px-2.5 py-1 text-xs text-ink-2">/{company.slug}</code>
                             <CopyLinkButton url={chatLinkFor(company.slug)} label="Copy" compact />
                           </span>
                         </td>

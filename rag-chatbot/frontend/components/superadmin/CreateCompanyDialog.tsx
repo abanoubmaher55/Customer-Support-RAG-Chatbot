@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, createCompany } from "../../lib/api";
 import { chatLinkFor } from "../../lib/config";
-import { slugify, SLUG_PATTERN } from "../../lib/slug";
+import { RESERVED_SLUGS, slugify, SLUG_PATTERN } from "../../lib/slug";
 import type { CompanyDetail } from "../../lib/types";
 import { FIELD_INPUT, Field, Modal, PrimaryButton } from "../admin/Modal";
 
@@ -46,7 +46,9 @@ export function CreateCompanyDialog({ open, onClose, onCreated }: Props) {
         ? "At least 2 characters."
         : !SLUG_PATTERN.test(slug)
           ? "Lowercase letters and numbers, in words joined by single hyphens."
-          : null;
+          : RESERVED_SLUGS.has(slug)
+            ? "This name is used by the site itself. Pick another."
+            : null;
   const colorProblem = useColor && !HEX.test(color) ? "Use a 6-digit hex colour like #2563EB." : null;
   const canSave = name.trim() !== "" && slug !== "" && !slugProblem && !colorProblem && !saving;
 
